@@ -1,0 +1,10 @@
+star_id,has_flux,has_pol,included_in_synthetic,included_in_vector_overlay,diagnostic_note,has_radec,included_in_sky_overlay
+1.0,True,True,True,True,,True,True
+2.0,True,True,True,True,,True,True
+3.0,True,True,True,True,,True,True
+4.0,True,True,True,True,,True,True
+5.0,True,True,True,True,,True,True
+6.0,True,True,True,True,,True,True
+7.0,True,True,True,True,,True,True
+,,,,,synthetic stars rendered: 7,False,False
+,,,,,sky fetch status: success; survey: DSS2 Red; vectors drawn: 7,,

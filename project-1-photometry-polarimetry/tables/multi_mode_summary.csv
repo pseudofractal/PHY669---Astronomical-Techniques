@@ -1,0 +1,5 @@
+mode_key,title,status,n_stars,n_good,n_caution,n_poor,median_sigma_P,median_sigma_theta_deg,median_reduced_chi2,manual_labels_path
+manual_long,Manual Long,ok,7,5,0,2,0.006165553587142223,12.199954463992857,0.5029944462389985,tables/manual_pair_labels.csv
+auto_long,Auto Long,ok,4,3,0,1,0.00614425793466269,15.06691995924768,0.4804121594948373,
+auto_short,Auto Short,ok,6,5,0,1,0.004932774157183737,4.91327082652518,0.172113596058224,
+manual_short,Manual Short,ok,7,6,0,1,0.018997126199713943,15.171005805450905,0.11308797429920894,tables/manual_pair_labels_short.csv

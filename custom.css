@@ -1,0 +1,69 @@
+/* Catppuccin Mocha Palette */
+/* https://github.com/catppuccin/catppuccin */
+
+/* Font and Radius Variables */
+:root {
+    --monospace-font: var(--marimo-monospace-font, "Fira Mono", monospace);
+    --text-font: var(--marimo-text-font, "PT Sans", sans-serif);
+    --heading-font: var(--marimo-heading-font, "Lora", serif);
+    --radius: 8px;
+}
+
+/* Base colors (Mocha) */
+:root {
+    /* Background layers */
+    --background: #1e1e2e;        /* Base */
+    --foreground: #cdd6f4;        /* Text */
+
+    --muted: #181825;             /* Mantle */
+    --muted-foreground: #a6adc8;  /* Subtext0 */
+
+    --popover: #11111b;           /* Crust */
+    --popover-foreground: #cdd6f4;
+
+    --card: #181825;              /* Mantle */
+    --card-foreground: #cdd6f4;
+
+    --border: #313244;            /* Surface0 */
+    --input: #45475a;             /* Surface1 */
+
+    /* Primary / Accent */
+    --primary: #89b4fa;           /* Blue */
+    --primary-foreground: #1e1e2e; /* Base (on accent) */
+
+    --secondary: #313244;         /* Surface0 */
+    --secondary-foreground: #cdd6f4;
+
+    --accent: #f5c2e7;            /* Pink */
+    --accent-foreground: #1e1e2e;  /* Base */
+
+    --ring: #b4befe;              /* Lavender */
+}
+
+/* Semantic colors */
+:root {
+    --destructive: #f38ba8;            /* Red */
+    --destructive-foreground: #1e1e2e;
+
+    --error: #f38ba8;                  /* Red */
+    --error-foreground: #1e1e2e;
+
+    --success: #a6e3a1;                /* Green */
+    --success-foreground: #1e1e2e;
+
+    --action: #f9e2af;                 /* Yellow */
+    --action-hover: #fab387;           /* Peach */
+    --action-foreground: #1e1e2e;
+
+    --link: #89b4fa;                   /* Blue */
+    --link-visited: #cba6f7;           /* Mauve */
+
+    --stale: rgba(166, 173, 200, 0.25); /* Subtext0 @ 25% */
+}
+
+/* Shadows (derived from surface tones) */
+:root {
+    --base-shadow: rgba(49, 50, 68, 0.4);      /* Surface0 */
+    --base-shadow-darker: rgba(17, 17, 27, 0.6); /* Crust */
+    --base-shadow-opacity: 5%;
+}

@@ -1,0 +1,80 @@
+{
+  "bands": [
+    {
+      "band": "pacs160",
+      "input_path": "data/original/2017p3645_1342185575_PacsPhoto_L25_HPPJSMAPR_SPG14.0.fits",
+      "output_path": "outputs/converted/Sh2-104_PACS_160_Jy_sr.fits",
+      "original_bunit": "Jy/pixel",
+      "output_bunit": "Jy/sr",
+      "conversion_type": "Jy/pixel -> Jy/sr",
+      "solid_angle_sr": 2.406853687203653e-10,
+      "shape": [
+        615,
+        587
+      ],
+      "pixel_scale_deg": [
+        -0.0008888888888889,
+        0.0008888888888888889
+      ],
+      "finite_pixels": 361005,
+      "nan_pixels": 0
+    },
+    {
+      "band": "spire250",
+      "input_path": "data/original/2017p3645_1342185535_SpirePhoto_L20_PMP250_SPG14.0.fits",
+      "output_path": "outputs/converted/Sh2-104_spire_250_Jy_sr.fits",
+      "original_bunit": "Jy/beam",
+      "output_bunit": "Jy/sr",
+      "conversion_type": "Jy/beam -> Jy/sr",
+      "solid_angle_sr": 1.1031804473525593e-08,
+      "shape": [
+        356,
+        332
+      ],
+      "pixel_scale_deg": [
+        -0.001666666666667,
+        0.001666666666667
+      ],
+      "finite_pixels": 82502,
+      "nan_pixels": 35690
+    },
+    {
+      "band": "spire350",
+      "input_path": "data/original/2017p3645_1342185535_SpirePhoto_L20_PMP350_SPG14.0.fits",
+      "output_path": "outputs/converted/Sh2-104_spire_350_Jy_sr.fits",
+      "original_bunit": "Jy/beam",
+      "output_bunit": "Jy/sr",
+      "conversion_type": "Jy/beam -> Jy/sr",
+      "solid_angle_sr": 1.95385279742359e-08,
+      "shape": [
+        216,
+        201
+      ],
+      "pixel_scale_deg": [
+        -0.002777777777778,
+        0.002777777777777778
+      ],
+      "finite_pixels": 30500,
+      "nan_pixels": 12916
+    },
+    {
+      "band": "spire500",
+      "input_path": "data/original/2017p3645_1342185535_SpirePhoto_L20_PMP500_SPG14.0.fits",
+      "output_path": "outputs/converted/Sh2-104_spire_500_Jy_sr.fits",
+      "original_bunit": "Jy/beam",
+      "output_bunit": "Jy/sr",
+      "conversion_type": "Jy/beam -> Jy/sr",
+      "solid_angle_sr": 4.24092790659997e-08,
+      "shape": [
+        155,
+        144
+      ],
+      "pixel_scale_deg": [
+        -0.003888888888889,
+        0.003888888888889
+      ],
+      "finite_pixels": 15120,
+      "nan_pixels": 7200
+    }
+  ]
+}

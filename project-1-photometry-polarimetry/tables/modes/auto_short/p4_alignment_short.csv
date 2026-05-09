@@ -1,0 +1,6 @@
+plate,frame_index,shift_y,shift_x,error,diffphase,shift_full_y,shift_full_x,shift_left_y,shift_left_x,shift_right_y,shift_right_x,shift_full_unwrapped_y,shift_full_unwrapped_x,shift_left_unwrapped_y,shift_left_unwrapped_x,shift_right_unwrapped_y,shift_right_unwrapped_x,shift_full_alias_k,shift_left_alias_k,shift_right_alias_k,shift_expected_y,shift_expected_x,shift_consensus_y,shift_consensus_x,shift_gain,n_shift_candidates
+p4,0,0.0,0.0,0.0,0.0,0.0,0.0,,,,,0.0,0.0,,,,,0,0,0,0.0,0.0,0.0,0.0,1.0,1
+p4,1,0.7,0.05,1.0,4.1159295246819253e-17,0.7,0.1,0.15,0.05,0.95,-0.1,0.7,0.1,0.15,0.05,0.95,-0.1,0,0,0,0.0,0.0,0.7,0.05,1.0,3
+p4,2,1.15,-0.1,1.0,-9.524992713115512e-17,1.15,-0.1,1.1,0.05,7.1,30.05,1.15,-0.1,1.1,0.05,1.5,-0.25,0,0,1,0.7,0.05,1.15,-0.1,1.0,3
+p4,3,1.95,-0.05,1.0,-2.3419989840544577e-17,1.95,-0.05,1.95,-0.1,2.05,0.0,1.95,-0.05,1.95,-0.1,2.05,0.0,0,0,0,1.15,-0.1,1.95,-0.05,1.0,3
+p4,4,2.05,0.05,1.0,8.143130571372106e-18,2.05,0.1,2.0,0.05,3.1,-0.6,2.05,0.1,2.0,0.05,3.1,-0.6,0,0,0,1.95,-0.05,2.05,0.05,1.0,3

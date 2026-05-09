@@ -1,0 +1,2 @@
+bias_n_frames,bias_shape_y,bias_shape_x,master_bias_mean,master_bias_std,master_bias_min,master_bias_max
+6,385,385,443.55684938438185,0.6157061015270386,438.5,452.5

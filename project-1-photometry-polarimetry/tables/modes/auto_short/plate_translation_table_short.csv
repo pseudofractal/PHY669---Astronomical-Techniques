@@ -1,0 +1,5 @@
+plate_name,theta_deg,target_to_reference_shift_y,target_to_reference_shift_x,reference_to_target_delta_y,reference_to_target_delta_x,registration_error,registration_diffphase
+p1,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+p2,22.5,3.55,1.0,-3.55,-1.0,1.0,-0.0
+p3,45.0,8.05,1.75,-8.05,-1.75,1.0,-1.195269491422005e-17
+p4,67.5,12.75,2.0,-12.75,-2.0,1.0,-1.1309798818996286e-17

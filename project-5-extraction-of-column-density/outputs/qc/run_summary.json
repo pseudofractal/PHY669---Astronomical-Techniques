@@ -1,0 +1,698 @@
+{
+  "crop_center_ra_deg": 304.4188516,
+  "crop_center_dec_deg": 36.76957,
+  "crop_radius_arcmin": 8.5,
+  "min_500_intensity_jy_sr": 31000000.0,
+  "report_diagnostics": {
+    "fit_coverage_plot": "outputs/plots/fit_coverage.png",
+    "threshold_sensitivity_plot": "outputs/plots/threshold_sensitivity.png"
+  },
+  "uncertainty_model": {
+    "method": "Monte Carlo around baseline fit (12 perturbations per accepted pixel)",
+    "calibration_fraction_by_band": {
+      "160": 0.1,
+      "250": 0.07,
+      "350": 0.07,
+      "500": 0.07
+    },
+    "noise_floor_jysr_by_band": {
+      "160": 26147205.55143991,
+      "250": 21341699.95311422,
+      "350": 10102846.73241961,
+      "500": 3775375.7962114695
+    }
+  },
+  "example_fit": {
+    "status": "success",
+    "valid_band_count": 4,
+    "threshold_passed": true,
+    "temperature_k": 27.81091772047837,
+    "temperature_error_k": 1.6436059708993207,
+    "column_density_cm2": 1.7877600465828496e+21,
+    "column_density_error_cm2": 2.749717697033566e+20,
+    "reduced_chi2": 0.3906000082210702,
+    "residual_rms_jysr": 3110960.86666328,
+    "observed_fluxes_jysr": [
+      1033184912.0659544,
+      424451288.96134645,
+      176113556.93722567,
+      63560930.705144696
+    ],
+    "sigma_jysr": [
+      106575733.55767527,
+      36582055.03690851,
+      15938815.460706627,
+      5835188.323604474
+    ],
+    "model_fluxes_jysr": [
+      1032780377.2586994,
+      427107370.13689995,
+      173692841.8904731,
+      58497924.37523985
+    ],
+    "residuals_jysr": [
+      404534.8072550297,
+      -2656081.1755535007,
+      2420715.046752572,
+      5063006.329904847
+    ],
+    "expected_temperature_k": 27.81,
+    "expected_column_density_cm2": 1.79e+21,
+    "temperature_difference_k": 0.000917720478369688,
+    "temperature_relative_percent": 0.003299965761847134,
+    "column_density_difference_cm2": -2.2399534171503985e+18,
+    "column_density_relative_percent": -0.1251370624106368,
+    "pixel": [
+      23,
+      45
+    ],
+    "example_plot_path": "outputs/plots/example_pixel_fit.png"
+  },
+  "reference_pixels": {
+    "23,45": {
+      "status": "success",
+      "valid_band_count": 4,
+      "threshold_passed": true,
+      "temperature_k": 27.81091772047837,
+      "temperature_error_k": 1.6436059708993207,
+      "column_density_cm2": 1.7877600465828496e+21,
+      "column_density_error_cm2": 2.749717697033566e+20,
+      "reduced_chi2": 0.3906000082210702,
+      "residual_rms_jysr": 3110960.86666328,
+      "observed_fluxes_jysr": [
+        1033184912.0659544,
+        424451288.96134645,
+        176113556.93722567,
+        63560930.705144696
+      ],
+      "sigma_jysr": [
+        106575733.55767527,
+        36582055.03690851,
+        15938815.460706627,
+        5835188.323604474
+      ],
+      "model_fluxes_jysr": [
+        1032780377.2586994,
+        427107370.13689995,
+        173692841.8904731,
+        58497924.37523985
+      ],
+      "residuals_jysr": [
+        404534.8072550297,
+        -2656081.1755535007,
+        2420715.046752572,
+        5063006.329904847
+      ],
+      "expected_temperature_k": 27.81,
+      "expected_column_density_cm2": 1.79e+21,
+      "temperature_difference_k": 0.000917720478369688,
+      "temperature_relative_percent": 0.003299965761847134,
+      "column_density_difference_cm2": -2.2399534171503985e+18,
+      "column_density_relative_percent": -0.1251370624106368
+    },
+    "20,49": {
+      "status": "success",
+      "valid_band_count": 4,
+      "threshold_passed": true,
+      "temperature_k": 22.246725965209148,
+      "temperature_error_k": 1.1668587198195168,
+      "column_density_cm2": 1.6335739598210322e+21,
+      "column_density_error_cm2": 2.8022844402943338e+20,
+      "reduced_chi2": 0.04144700061482069,
+      "residual_rms_jysr": 745917.4500166171,
+      "observed_fluxes_jysr": [
+        410879239.832275,
+        219814232.60253602,
+        99750660.0268365,
+        37955785.83015711
+      ],
+      "sigma_jysr": [
+        48702092.92628738,
+        26310222.566076867,
+        12281020.46086278,
+        4616557.876247701
+      ],
+      "model_fluxes_jysr": [
+        410870926.61664957,
+        219715970.57734105,
+        100474138.60716207,
+        36654853.250190794
+      ],
+      "residuals_jysr": [
+        8313.215625405312,
+        98262.02519497275,
+        -723478.5803255737,
+        1300932.5799663141
+      ],
+      "expected_temperature_k": 22.25,
+      "expected_column_density_cm2": 1.63e+21,
+      "temperature_difference_k": -0.0032740347908521983,
+      "temperature_relative_percent": -0.0147147631049537,
+      "column_density_difference_cm2": 3.5739598210321613e+18,
+      "column_density_relative_percent": 0.21926133871362952
+    },
+    "35,35": {
+      "status": "success",
+      "valid_band_count": 4,
+      "threshold_passed": false,
+      "temperature_k": 33.54304972666438,
+      "temperature_error_k": 5.318684458197397,
+      "column_density_cm2": 3.007211062212238e+20,
+      "column_density_error_cm2": 1.1614887591078419e+20,
+      "reduced_chi2": 0.15824848878270156,
+      "residual_rms_jysr": 1294851.6324578312,
+      "observed_fluxes_jysr": [
+        311497711.8266295,
+        108015061.46918596,
+        42092631.75770846,
+        15315172.845049921
+      ],
+      "sigma_jysr": [
+        40669209.518768735,
+        22641503.90453992,
+        10523748.446983272,
+        3924637.5051794
+      ],
+      "model_fluxes_jysr": [
+        311368324.4008207,
+        109018397.27842589,
+        41105675.77483363,
+        13145136.661913373
+      ],
+      "residuals_jysr": [
+        129387.42580884695,
+        -1003335.809239924,
+        986955.982874833,
+        2170036.183136549
+      ],
+      "expected_temperature_k": 33.54,
+      "expected_column_density_cm2": 3.01e+20,
+      "temperature_difference_k": 0.003049726664379193,
+      "temperature_relative_percent": 0.009092804604589126,
+      "column_density_difference_cm2": -2.7889377877622784e+17,
+      "column_density_relative_percent": -0.09265574045721856
+    }
+  },
+  "sensitivity": [
+    {
+      "threshold_factor": 0.8,
+      "min_500_intensity_jy_sr": 24800000.0,
+      "fit_count": 984,
+      "temperature_median_k": 26.163267237561463,
+      "column_density_median_cm2": 1.3283151947191403e+21,
+      "temperature_range_k": [
+        14.842018182078709,
+        39.38643517582454
+      ],
+      "column_density_range_cm2": [
+        4.0289669611134504e+20,
+        5.420908955474491e+21
+      ],
+      "reference_pixels": {
+        "23,45": {
+          "status": "success",
+          "valid_band_count": 4,
+          "threshold_passed": true,
+          "temperature_k": 27.81091772047837,
+          "temperature_error_k": 1.6436059708993207,
+          "column_density_cm2": 1.7877600465828496e+21,
+          "column_density_error_cm2": 2.749717697033566e+20,
+          "reduced_chi2": 0.3906000082210702,
+          "residual_rms_jysr": 3110960.86666328,
+          "observed_fluxes_jysr": [
+            1033184912.0659544,
+            424451288.96134645,
+            176113556.93722567,
+            63560930.705144696
+          ],
+          "sigma_jysr": [
+            106575733.55767527,
+            36582055.03690851,
+            15938815.460706627,
+            5835188.323604474
+          ],
+          "model_fluxes_jysr": [
+            1032780377.2586994,
+            427107370.13689995,
+            173692841.8904731,
+            58497924.37523985
+          ],
+          "residuals_jysr": [
+            404534.8072550297,
+            -2656081.1755535007,
+            2420715.046752572,
+            5063006.329904847
+          ],
+          "expected_temperature_k": 27.81,
+          "expected_column_density_cm2": 1.79e+21,
+          "temperature_difference_k": 0.000917720478369688,
+          "temperature_relative_percent": 0.003299965761847134,
+          "column_density_difference_cm2": -2.2399534171503985e+18,
+          "column_density_relative_percent": -0.1251370624106368
+        },
+        "20,49": {
+          "status": "success",
+          "valid_band_count": 4,
+          "threshold_passed": true,
+          "temperature_k": 22.246725965209148,
+          "temperature_error_k": 1.1668587198195168,
+          "column_density_cm2": 1.6335739598210322e+21,
+          "column_density_error_cm2": 2.8022844402943338e+20,
+          "reduced_chi2": 0.04144700061482069,
+          "residual_rms_jysr": 745917.4500166171,
+          "observed_fluxes_jysr": [
+            410879239.832275,
+            219814232.60253602,
+            99750660.0268365,
+            37955785.83015711
+          ],
+          "sigma_jysr": [
+            48702092.92628738,
+            26310222.566076867,
+            12281020.46086278,
+            4616557.876247701
+          ],
+          "model_fluxes_jysr": [
+            410870926.61664957,
+            219715970.57734105,
+            100474138.60716207,
+            36654853.250190794
+          ],
+          "residuals_jysr": [
+            8313.215625405312,
+            98262.02519497275,
+            -723478.5803255737,
+            1300932.5799663141
+          ],
+          "expected_temperature_k": 22.25,
+          "expected_column_density_cm2": 1.63e+21,
+          "temperature_difference_k": -0.0032740347908521983,
+          "temperature_relative_percent": -0.0147147631049537,
+          "column_density_difference_cm2": 3.5739598210321613e+18,
+          "column_density_relative_percent": 0.21926133871362952
+        },
+        "35,35": {
+          "status": "success",
+          "valid_band_count": 4,
+          "threshold_passed": false,
+          "temperature_k": 33.54304972666438,
+          "temperature_error_k": 5.318684458197397,
+          "column_density_cm2": 3.007211062212238e+20,
+          "column_density_error_cm2": 1.1614887591078419e+20,
+          "reduced_chi2": 0.15824848878270156,
+          "residual_rms_jysr": 1294851.6324578312,
+          "observed_fluxes_jysr": [
+            311497711.8266295,
+            108015061.46918596,
+            42092631.75770846,
+            15315172.845049921
+          ],
+          "sigma_jysr": [
+            40669209.518768735,
+            22641503.90453992,
+            10523748.446983272,
+            3924637.5051794
+          ],
+          "model_fluxes_jysr": [
+            311368324.4008207,
+            109018397.27842589,
+            41105675.77483363,
+            13145136.661913373
+          ],
+          "residuals_jysr": [
+            129387.42580884695,
+            -1003335.809239924,
+            986955.982874833,
+            2170036.183136549
+          ],
+          "expected_temperature_k": 33.54,
+          "expected_column_density_cm2": 3.01e+20,
+          "temperature_difference_k": 0.003049726664379193,
+          "temperature_relative_percent": 0.009092804604589126,
+          "column_density_difference_cm2": -2.7889377877622784e+17,
+          "column_density_relative_percent": -0.09265574045721856
+        }
+      }
+    },
+    {
+      "threshold_factor": 1.0,
+      "min_500_intensity_jy_sr": 31000000.0,
+      "fit_count": 687,
+      "temperature_median_k": 25.688012708659052,
+      "column_density_median_cm2": 1.5897405158763497e+21,
+      "temperature_range_k": [
+        15.080892815344546,
+        39.38643517582454
+      ],
+      "column_density_range_cm2": [
+        5.521062059659199e+20,
+        5.420908955474491e+21
+      ],
+      "reference_pixels": {
+        "23,45": {
+          "status": "success",
+          "valid_band_count": 4,
+          "threshold_passed": true,
+          "temperature_k": 27.81091772047837,
+          "temperature_error_k": 1.6436059708993207,
+          "column_density_cm2": 1.7877600465828496e+21,
+          "column_density_error_cm2": 2.749717697033566e+20,
+          "reduced_chi2": 0.3906000082210702,
+          "residual_rms_jysr": 3110960.86666328,
+          "observed_fluxes_jysr": [
+            1033184912.0659544,
+            424451288.96134645,
+            176113556.93722567,
+            63560930.705144696
+          ],
+          "sigma_jysr": [
+            106575733.55767527,
+            36582055.03690851,
+            15938815.460706627,
+            5835188.323604474
+          ],
+          "model_fluxes_jysr": [
+            1032780377.2586994,
+            427107370.13689995,
+            173692841.8904731,
+            58497924.37523985
+          ],
+          "residuals_jysr": [
+            404534.8072550297,
+            -2656081.1755535007,
+            2420715.046752572,
+            5063006.329904847
+          ],
+          "expected_temperature_k": 27.81,
+          "expected_column_density_cm2": 1.79e+21,
+          "temperature_difference_k": 0.000917720478369688,
+          "temperature_relative_percent": 0.003299965761847134,
+          "column_density_difference_cm2": -2.2399534171503985e+18,
+          "column_density_relative_percent": -0.1251370624106368
+        },
+        "20,49": {
+          "status": "success",
+          "valid_band_count": 4,
+          "threshold_passed": true,
+          "temperature_k": 22.246725965209148,
+          "temperature_error_k": 1.1668587198195168,
+          "column_density_cm2": 1.6335739598210322e+21,
+          "column_density_error_cm2": 2.8022844402943338e+20,
+          "reduced_chi2": 0.04144700061482069,
+          "residual_rms_jysr": 745917.4500166171,
+          "observed_fluxes_jysr": [
+            410879239.832275,
+            219814232.60253602,
+            99750660.0268365,
+            37955785.83015711
+          ],
+          "sigma_jysr": [
+            48702092.92628738,
+            26310222.566076867,
+            12281020.46086278,
+            4616557.876247701
+          ],
+          "model_fluxes_jysr": [
+            410870926.61664957,
+            219715970.57734105,
+            100474138.60716207,
+            36654853.250190794
+          ],
+          "residuals_jysr": [
+            8313.215625405312,
+            98262.02519497275,
+            -723478.5803255737,
+            1300932.5799663141
+          ],
+          "expected_temperature_k": 22.25,
+          "expected_column_density_cm2": 1.63e+21,
+          "temperature_difference_k": -0.0032740347908521983,
+          "temperature_relative_percent": -0.0147147631049537,
+          "column_density_difference_cm2": 3.5739598210321613e+18,
+          "column_density_relative_percent": 0.21926133871362952
+        },
+        "35,35": {
+          "status": "success",
+          "valid_band_count": 4,
+          "threshold_passed": false,
+          "temperature_k": 33.54304972666438,
+          "temperature_error_k": 5.318684458197397,
+          "column_density_cm2": 3.007211062212238e+20,
+          "column_density_error_cm2": 1.1614887591078419e+20,
+          "reduced_chi2": 0.15824848878270156,
+          "residual_rms_jysr": 1294851.6324578312,
+          "observed_fluxes_jysr": [
+            311497711.8266295,
+            108015061.46918596,
+            42092631.75770846,
+            15315172.845049921
+          ],
+          "sigma_jysr": [
+            40669209.518768735,
+            22641503.90453992,
+            10523748.446983272,
+            3924637.5051794
+          ],
+          "model_fluxes_jysr": [
+            311368324.4008207,
+            109018397.27842589,
+            41105675.77483363,
+            13145136.661913373
+          ],
+          "residuals_jysr": [
+            129387.42580884695,
+            -1003335.809239924,
+            986955.982874833,
+            2170036.183136549
+          ],
+          "expected_temperature_k": 33.54,
+          "expected_column_density_cm2": 3.01e+20,
+          "temperature_difference_k": 0.003049726664379193,
+          "temperature_relative_percent": 0.009092804604589126,
+          "column_density_difference_cm2": -2.7889377877622784e+17,
+          "column_density_relative_percent": -0.09265574045721856
+        }
+      }
+    },
+    {
+      "threshold_factor": 1.2,
+      "min_500_intensity_jy_sr": 37200000.0,
+      "fit_count": 501,
+      "temperature_median_k": 26.112794223047445,
+      "column_density_median_cm2": 1.8026488163543779e+21,
+      "temperature_range_k": [
+        15.363072895304741,
+        39.38643517582454
+      ],
+      "column_density_range_cm2": [
+        7.387154989126649e+20,
+        5.420908955474491e+21
+      ],
+      "reference_pixels": {
+        "23,45": {
+          "status": "success",
+          "valid_band_count": 4,
+          "threshold_passed": true,
+          "temperature_k": 27.81091772047837,
+          "temperature_error_k": 1.6436059708993207,
+          "column_density_cm2": 1.7877600465828496e+21,
+          "column_density_error_cm2": 2.749717697033566e+20,
+          "reduced_chi2": 0.3906000082210702,
+          "residual_rms_jysr": 3110960.86666328,
+          "observed_fluxes_jysr": [
+            1033184912.0659544,
+            424451288.96134645,
+            176113556.93722567,
+            63560930.705144696
+          ],
+          "sigma_jysr": [
+            106575733.55767527,
+            36582055.03690851,
+            15938815.460706627,
+            5835188.323604474
+          ],
+          "model_fluxes_jysr": [
+            1032780377.2586994,
+            427107370.13689995,
+            173692841.8904731,
+            58497924.37523985
+          ],
+          "residuals_jysr": [
+            404534.8072550297,
+            -2656081.1755535007,
+            2420715.046752572,
+            5063006.329904847
+          ],
+          "expected_temperature_k": 27.81,
+          "expected_column_density_cm2": 1.79e+21,
+          "temperature_difference_k": 0.000917720478369688,
+          "temperature_relative_percent": 0.003299965761847134,
+          "column_density_difference_cm2": -2.2399534171503985e+18,
+          "column_density_relative_percent": -0.1251370624106368
+        },
+        "20,49": {
+          "status": "success",
+          "valid_band_count": 4,
+          "threshold_passed": true,
+          "temperature_k": 22.246725965209148,
+          "temperature_error_k": 1.1668587198195168,
+          "column_density_cm2": 1.6335739598210322e+21,
+          "column_density_error_cm2": 2.8022844402943338e+20,
+          "reduced_chi2": 0.04144700061482069,
+          "residual_rms_jysr": 745917.4500166171,
+          "observed_fluxes_jysr": [
+            410879239.832275,
+            219814232.60253602,
+            99750660.0268365,
+            37955785.83015711
+          ],
+          "sigma_jysr": [
+            48702092.92628738,
+            26310222.566076867,
+            12281020.46086278,
+            4616557.876247701
+          ],
+          "model_fluxes_jysr": [
+            410870926.61664957,
+            219715970.57734105,
+            100474138.60716207,
+            36654853.250190794
+          ],
+          "residuals_jysr": [
+            8313.215625405312,
+            98262.02519497275,
+            -723478.5803255737,
+            1300932.5799663141
+          ],
+          "expected_temperature_k": 22.25,
+          "expected_column_density_cm2": 1.63e+21,
+          "temperature_difference_k": -0.0032740347908521983,
+          "temperature_relative_percent": -0.0147147631049537,
+          "column_density_difference_cm2": 3.5739598210321613e+18,
+          "column_density_relative_percent": 0.21926133871362952
+        },
+        "35,35": {
+          "status": "success",
+          "valid_band_count": 4,
+          "threshold_passed": false,
+          "temperature_k": 33.54304972666438,
+          "temperature_error_k": 5.318684458197397,
+          "column_density_cm2": 3.007211062212238e+20,
+          "column_density_error_cm2": 1.1614887591078419e+20,
+          "reduced_chi2": 0.15824848878270156,
+          "residual_rms_jysr": 1294851.6324578312,
+          "observed_fluxes_jysr": [
+            311497711.8266295,
+            108015061.46918596,
+            42092631.75770846,
+            15315172.845049921
+          ],
+          "sigma_jysr": [
+            40669209.518768735,
+            22641503.90453992,
+            10523748.446983272,
+            3924637.5051794
+          ],
+          "model_fluxes_jysr": [
+            311368324.4008207,
+            109018397.27842589,
+            41105675.77483363,
+            13145136.661913373
+          ],
+          "residuals_jysr": [
+            129387.42580884695,
+            -1003335.809239924,
+            986955.982874833,
+            2170036.183136549
+          ],
+          "expected_temperature_k": 33.54,
+          "expected_column_density_cm2": 3.01e+20,
+          "temperature_difference_k": 0.003049726664379193,
+          "temperature_relative_percent": 0.009092804604589126,
+          "column_density_difference_cm2": -2.7889377877622784e+17,
+          "column_density_relative_percent": -0.09265574045721856
+        }
+      }
+    }
+  ],
+  "maps": {
+    "fit_count": 687,
+    "status_counts": {
+      "low_500_signal": 4642,
+      "success": 687,
+      "insufficient_valid_bands": 0,
+      "optimizer_failure": 0,
+      "bad_covariance": 0
+    },
+    "temperature_range_k": [
+      15.080892815344546,
+      39.38643517582454
+    ],
+    "column_density_range_cm2": [
+      5.521062059659199e+20,
+      5.420908955474491e+21
+    ],
+    "temperature_summary_k": {
+      "min": 15.080892815344546,
+      "p5": 19.795308658738165,
+      "median": 25.688012708659052,
+      "p95": 32.5999537285599,
+      "max": 39.38643517582454
+    },
+    "column_density_summary_cm2": {
+      "min": 5.521062059659199e+20,
+      "p5": 8.275385793680504e+20,
+      "median": 1.5897405158763497e+21,
+      "p95": 3.7472266232999633e+21,
+      "max": 5.420908955474491e+21
+    },
+    "temperature_uncertainty_summary_k": {
+      "min": 0.8036029507105323,
+      "p5": 1.4162550657900523,
+      "median": 2.8248495142436503,
+      "p95": 5.542304830576345,
+      "max": 11.119549564376081
+    },
+    "column_density_uncertainty_summary_cm2": {
+      "min": 1.163181288280346e+20,
+      "p5": 2.6798638792243744e+20,
+      "median": 5.080321167011067e+20,
+      "p95": 1.1154438519021183e+21,
+      "max": 1.7842827607520859e+21
+    },
+    "reduced_chi2_summary": {
+      "min": 0.00019053949073146164,
+      "p5": 0.023241581488645607,
+      "median": 0.3087920418919411,
+      "p95": 1.4762592214567134,
+      "max": 2.654605729532164
+    },
+    "residual_rms_summary_jysr": {
+      "min": 63846.52109869625,
+      "p5": 720598.4982820755,
+      "median": 2680811.561971537,
+      "p95": 9955532.469826495,
+      "max": 42460999.63842574
+    },
+    "temperature_map": "outputs/maps/temperature_map.fits",
+    "column_density_map": "outputs/maps/column_density_map.fits",
+    "science_maps_plot_path": "outputs/maps/td_nh2_maps.png",
+    "temperature_uncertainty_map": "outputs/maps/temperature_uncertainty_map.fits",
+    "column_density_uncertainty_map": "outputs/maps/column_density_uncertainty_map.fits",
+    "temperature_fractional_uncertainty_map": "outputs/maps/temperature_fractional_uncertainty_map.fits",
+    "column_density_fractional_uncertainty_map": "outputs/maps/column_density_fractional_uncertainty_map.fits",
+    "reduced_chi2_map": "outputs/maps/reduced_chi2_map.fits",
+    "residual_rms_map": "outputs/maps/residual_rms_map.fits",
+    "valid_band_count_map": "outputs/maps/valid_band_count_map.fits",
+    "fit_status_map": "outputs/maps/fit_status_map.fits",
+    "fit_mask": "outputs/maps/fit_mask.fits",
+    "maps_plot_path": "outputs/maps/td_nh2_qc_maps.png",
+    "fit_status_codes": {
+      "0": "low_500_signal",
+      "1": "success",
+      "2": "insufficient_valid_bands",
+      "3": "optimizer_failure",
+      "4": "bad_covariance"
+    }
+  }
+}

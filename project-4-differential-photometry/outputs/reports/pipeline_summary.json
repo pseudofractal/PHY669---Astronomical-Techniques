@@ -1,0 +1,112 @@
+{
+  "night_dates": [
+    "20200819",
+    "20200824",
+    "20200825",
+    "20200830"
+  ],
+  "first_flat_source_date": "20200819",
+  "flat_fallback_usage": {
+    "20200824": {
+      "used_fallback": true,
+      "flat_origin_date": "20200819"
+    },
+    "20200825": {
+      "used_fallback": true,
+      "flat_origin_date": "20200819"
+    }
+  },
+  "skipped_nights": [
+    {
+      "date": "20200819",
+      "reason": "missing bias or dark files"
+    },
+    {
+      "date": "20200830",
+      "reason": "missing bias or dark files"
+    }
+  ],
+  "skipped_frames": [],
+  "outputs": {
+    "masters_20200824": {
+      "master_bias": "outputs/masters/20200824/master_bias.fits",
+      "master_dark_counts_per_second": "outputs/masters/20200824/master_dark_counts_per_second.fits"
+    },
+    "masters_20200825": {
+      "master_bias": "outputs/masters/20200825/master_bias.fits",
+      "master_dark_counts_per_second": "outputs/masters/20200825/master_dark_counts_per_second.fits"
+    },
+    "light_curve_plot": "outputs/plots/differential_light_curve.png",
+    "combined_light_curve_plot": "outputs/plots/differential_light_curve_20200824_20200825.png",
+    "target_vs_ensemble_trends_plot": "outputs/plots/target_vs_ensemble_trends_by_night.png",
+    "frame_photometry_table": "outputs/tables/frame_photometry.csv",
+    "differential_light_curve_table": "outputs/tables/differential_light_curve.csv",
+    "combined_light_curve_table": "outputs/tables/differential_light_curve_20200824_20200825.csv",
+    "diagnostic_tables": {
+      "reference_star_stability_by_night": "outputs/tables/reference_star_stability_by_night.csv",
+      "nightly_variability_summary": "outputs/tables/nightly_variability_summary.csv"
+    },
+    "diagnostic_plots": {
+      "reference_star_stability_by_night": "outputs/plots/reference_star_stability_by_night.png",
+      "target_vs_ensemble_trends_by_night": "outputs/plots/target_vs_ensemble_trends_by_night.png"
+    },
+    "nightly_light_curves": {
+      "20200824": {
+        "table": "outputs/tables/differential_light_curve_20200824.csv",
+        "plot": "outputs/plots/differential_light_curve_20200824.png",
+        "points": 16
+      },
+      "20200825": {
+        "table": "outputs/tables/differential_light_curve_20200825.csv",
+        "plot": "outputs/plots/differential_light_curve_20200825.png",
+        "points": 17
+      }
+    },
+    "calibrated_preview_directories": {
+      "20200824": "outputs/calibrated_png/20200824",
+      "20200825": "outputs/calibrated_png/20200825"
+    },
+    "summary_report": "outputs/reports/pipeline_summary.json"
+  },
+  "counts": {
+    "nights_discovered": 4,
+    "photometry_rows": 132,
+    "light_curve_points": 33
+  },
+  "nightly_light_curve_counts": {
+    "20200824": 16,
+    "20200825": 17
+  },
+  "nightly_variability_summary": [
+    {
+      "date": "20200824",
+      "n_points": 16,
+      "jd_start": 2459086.150949074,
+      "jd_end": 2459086.227199074,
+      "mjd_start": 59085.65094907407,
+      "mjd_end": 59085.72719907408,
+      "duration_hours": 1.8300000001327135,
+      "differential_mag_min": -1.0581955413639008,
+      "differential_mag_max": -1.0153935556516664,
+      "peak_to_peak_mag": 0.04280198571223437,
+      "mean_differential_mag_err": 0.002026968381784582,
+      "median_differential_mag_err": 0.00189896071286606,
+      "peak_to_peak_over_mean_err": 21.116257212927355
+    },
+    {
+      "date": "20200825",
+      "n_points": 17,
+      "jd_start": 2459087.167627315,
+      "jd_end": 2459087.2405671296,
+      "mjd_start": 59086.66762731481,
+      "mjd_end": 59086.74056712963,
+      "duration_hours": 1.7505555556272157,
+      "differential_mag_min": -0.7373939290170277,
+      "differential_mag_max": -0.6463336285668895,
+      "peak_to_peak_mag": 0.09106030045013824,
+      "mean_differential_mag_err": 0.0025617329968271245,
+      "median_differential_mag_err": 0.0026299072605615,
+      "peak_to_peak_over_mean_err": 35.546366683382864
+    }
+  ]
+}

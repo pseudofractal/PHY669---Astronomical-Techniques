@@ -1,0 +1,4 @@
+band,kernel_path,kernel_sum_before_normalization,total_before,total_after,flux_ratio,output_path
+pacs160,data/kernels/Kernel_LoRes_PACS_160_to_SPIRE_500_regrided_to_PACS_160.fits,0.9999999308928531,18226829288000.215,18226991661812.76,1.000008908505697,outputs/convolved/pacs160_conv500.fits
+spire250,data/kernels/Kernel_LoRes_SPIRE_250_to_SPIRE_500.fits,31.028699866845727,1930601827812.9795,1930504897411.4878,0.9999497926500973,outputs/convolved/spire250_conv500.fits
+spire350,data/kernels/Kernel_LoRes_SPIRE_350_to_SPIRE_500.fits,8.912118680906246,284045789847.21484,283959204232.50085,0.9996951702232215,outputs/convolved/spire350_conv500.fits
