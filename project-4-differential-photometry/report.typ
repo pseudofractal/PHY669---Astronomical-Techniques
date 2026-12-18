@@ -15,7 +15,7 @@ I followed the workflow below from the raw nightly directories to the final ligh
 
 1. I first scanned the `data/` directory for nightly subdirectories with `yyyymmdd` names and then searched each night for `bias`, `dark`, `flat`, and science-image folders. This established which nights could be processed uniformly and which had to be skipped.
 
-2. I loaded all FITS frames through a common reader that also sanitizes outdated header keywords before reuse. In particular, I converted `RADECSYS` to `RADESYSa` and added `MJD-OBS` from `DATE-OBS` where needed so that WCS handling and calibrated output headers remained clean and standards-compliant.
+2. I loaded all FITS frames through a common reader that also sanitizes outdated header keywords before reuse. In particular, I converted `RADECSYS` to `RADESYS` and added `MJD-OBS` from `DATE-OBS` where needed so that WCS handling and calibrated output headers remained clean and standards-compliant.
 
 3. I treated the first discovered night, `20200819`, as the fallback flat source because it contains flat files even though it lacks the full calibration set needed to produce a final BL Lac light curve of its own.
 
