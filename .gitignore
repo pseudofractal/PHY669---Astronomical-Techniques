@@ -13,10 +13,8 @@ result-*
 
 # Course data, source material, and large FITS products
 **/source/
-project-4-differential-photometry/data/
 *.fits
-*.fts
-# Small inputs needed to reproduce projects 2, 3, and 5
+# Small inputs needed to reproduce projects 2 and 5
 !project-2-spectroscopy/data/*.fits
 !project-5-extraction-of-column-density/data/original/*.fits
 !project-5-extraction-of-column-density/data/kernels/*.fits
