@@ -1,6 +1,28 @@
-source/
-data/
-*.fits
+# Python
 __pycache__/
-.ruff_cache/
+*.py[cod]
 .venv/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+
+# Nix
+.direnv/
+result
+result-*
+
+# Course data, source material, and large FITS products
+**/source/
+project-4-differential-photometry/data/
+*.fits
+*.fts
+# Small inputs needed to reproduce projects 2, 3, and 5
+!project-2-spectroscopy/data/*.fits
+!project-5-extraction-of-column-density/data/original/*.fits
+!project-5-extraction-of-column-density/data/kernels/*.fits
+
+# Assignment handouts and generated caches
+project-*/project-*.pdf
+**/_labeler_cache/
+**/_manual_long_cache/
+**/reports/generated/
