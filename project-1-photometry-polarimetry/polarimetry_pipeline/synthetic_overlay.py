@@ -1,3 +1,5 @@
+"""Synthetic p1 star-map rendering and optional sky-survey overlays."""
+
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -10,14 +12,29 @@ from astropy.wcs.utils import proj_plane_pixel_scales
 
 from polarimetry_pipeline.visualization import make_image_normalization
 
+DEFAULT_CANVAS_MARGIN_PX = 40
+FLUX_PERCENTILE_LOW = 5.0
+FLUX_PERCENTILE_HIGH = 95.0
+MIN_SYNTHETIC_AMPLITUDE = 0.2
+SYNTHETIC_AMPLITUDE_SPAN = 0.8
+MIN_VECTOR_LENGTH_ARCSEC = 0.5
+MIN_LEGEND_VECTOR_LENGTH_PX = 8.0
+
 
 def validate_columns(table: pd.DataFrame, required_columns, table_name: str):
+  """Raise ValueError if any required column is missing from `table`."""
   missing = [column for column in required_columns if column not in table.columns]
   if missing:
     raise ValueError(f"{table_name} is missing required columns: {', '.join(missing)}")
 
 
 def _pick_flux_columns(forced_table: pd.DataFrame, flux_mode: str):
+  """Select (E, O) flux column names for `flux_mode` in {auto, i, flux}.
+
+  `auto` prefers integrated intensity columns I_E/I_O and falls back to
+  E_flux/O_flux. Raises ValueError if the requested or available columns are
+  missing.
+  """
   mode = str(flux_mode).lower()
   if mode not in {"auto", "i", "flux"}:
     raise ValueError("--flux-mode must be one of: auto, I, flux")
@@ -48,6 +65,14 @@ def prepare_p1_star_table(
   polarization_final: pd.DataFrame,
   flux_mode: str = "auto",
 ) -> pd.DataFrame:
+  """Merge p1 positions, mean fluxes, and R_0/theta polarization per star.
+
+  Averages manual label E/O positions and forced-photometry E/O intensities
+  (columns selected by `flux_mode`) over repeated plate rows per `star_id`,
+  then merges with the mean polarization final row. Adds boolean inclusion
+  flags and a diagnostic note for missing flux or missing polarization.
+  Raises ValueError for missing columns or when no p1 manual label rows exist.
+  """
   validate_columns(
     manual_labels,
     ["star_id", "plate_name", "E_x", "E_y", "O_x", "O_y"],
@@ -115,7 +140,16 @@ def prepare_p1_star_table(
   return merged
 
 
-def build_synthetic_canvas(star_table: pd.DataFrame, margin_px: int = 40):
+def build_synthetic_canvas(
+  star_table: pd.DataFrame, margin_px: int = DEFAULT_CANVAS_MARGIN_PX
+):
+  """Allocate a blank (height, width) canvas covering all valid star positions.
+
+  Coordinates are average x/y pixel positions; `margin_px` pixels are added
+  on every side. Returns `(canvas, offsets)` with `x_offset`/`y_offset` to map
+  star positions into canvas coordinates. Raises ValueError if no valid
+  positions exist.
+  """
   valid = star_table[
     np.isfinite(star_table["x_avg"]) & np.isfinite(star_table["y_avg"])
   ].copy()
@@ -138,18 +172,22 @@ def build_synthetic_canvas(star_table: pd.DataFrame, margin_px: int = 40):
 
 
 def _normalize_flux_to_amplitude(flux_values: np.ndarray):
+  """Map fluxes to amplitudes in [0.2, 1.0] by linear 5th-95th percentiles.
+
+  Non-finite fluxes yield zeros; constant finite fluxes yield ones.
+  """
   finite = flux_values[np.isfinite(flux_values)]
   if finite.size == 0:
     return np.zeros_like(flux_values, dtype=float)
 
-  lo = float(np.percentile(finite, 5.0))
-  hi = float(np.percentile(finite, 95.0))
+  lo = float(np.percentile(finite, FLUX_PERCENTILE_LOW))
+  hi = float(np.percentile(finite, FLUX_PERCENTILE_HIGH))
   if hi <= lo:
     return np.ones_like(flux_values, dtype=float)
 
   scaled = (flux_values - lo) / (hi - lo)
   scaled = np.clip(scaled, 0.0, 1.0)
-  return 0.2 + 0.8 * scaled
+  return MIN_SYNTHETIC_AMPLITUDE + SYNTHETIC_AMPLITUDE_SPAN * scaled
 
 
 def render_star_profile(
@@ -162,6 +200,12 @@ def render_star_profile(
   annulus_sigma_px: float = 0.9,
   annulus_fraction: float = 0.30,
 ):
+  """Add a Gaussian core plus faint concentric Gaussian annulus into `image`.
+
+  Position `(x, y)` and widths are in pixels; `image` is indexed (y, x) and
+  modified in place. `amplitude` scales the core peak; `annulus_fraction` is
+  the annulus peak relative to the core. Out-of-bounds cutouts are skipped.
+  """
   radius = int(np.ceil(max(4.0 * sigma_px, annulus_radius_px + 3.0 * annulus_sigma_px)))
 
   x0 = int(round(x))
@@ -186,7 +230,15 @@ def render_star_profile(
   image[y_min:y_max, x_min:x_max] += profile
 
 
-def render_synthetic_image(star_table: pd.DataFrame, margin_px: int = 40):
+def render_synthetic_image(
+  star_table: pd.DataFrame, margin_px: int = DEFAULT_CANVAS_MARGIN_PX
+):
+  """Render included stars' flux-scaled profiles onto a normalized image.
+
+  Returns `(image, stars)` where `stars` includes canvas pixel columns
+  `x_img`/`y_img` and the image is divided by its peak when positive.
+  Raises ValueError if no stars have valid flux.
+  """
   stars = star_table[star_table["included_in_synthetic"]].copy()
   if len(stars) == 0:
     raise ValueError("No stars with valid flux are available for synthetic rendering")
@@ -198,7 +250,7 @@ def render_synthetic_image(star_table: pd.DataFrame, margin_px: int = 40):
   flux_values = stars["flux_avg"].to_numpy(dtype=float)
   amplitudes = _normalize_flux_to_amplitude(flux_values)
 
-  for row, amplitude in zip(stars.itertuples(index=False), amplitudes):
+  for row, amplitude in zip(stars.itertuples(index=False), amplitudes, strict=True):
     render_star_profile(
       image=image,
       x=float(row.x_img),
@@ -218,6 +270,7 @@ def save_synthetic_plot(
   output_path: Path,
   dpi: int = 220,
 ):
+  """Save a grayscale synthetic star map annotated with star IDs."""
   output_path.parent.mkdir(parents=True, exist_ok=True)
   fig, ax = plt.subplots(figsize=(9, 9))
   ax.imshow(image, origin="lower", cmap="gray", vmin=0, vmax=1)
@@ -245,6 +298,12 @@ def compute_cutout_frame(
   dec_col: str,
   padding_arcmin: float,
 ):
+  """Compute an ICRS sky frame covering all finite RA/Dec rows.
+
+  RA/Dec are in degrees; `padding_arcmin` is added on all sides. Returns
+  `(center_coord, width, height)` with angular sizes as Astropy Quantities.
+  Raises ValueError if no valid coordinates are present.
+  """
   validate_columns(radec_table, ["star_id", ra_col, dec_col], "RA/Dec table")
 
   ra = pd.to_numeric(radec_table[ra_col], errors="coerce").to_numpy(dtype=float)
@@ -278,6 +337,13 @@ def fetch_sky_cutout(
   survey: str,
   pixels: int | None = None,
 ):
+  """Fetch a survey image and WCS from SkyView around `center_coord`.
+
+  `width` and `height` are angular sizes (Quantities); optional `pixels` sets
+  the output resolution. Imports astroquery.skyview lazily and raises
+  RuntimeError if astroquery is unavailable or SkyView returns no image.
+  Returns `(image, wcs, header)`.
+  """
   try:
     from astroquery.skyview import SkyView
   except ImportError as error:
@@ -318,6 +384,13 @@ def save_sky_overlay_with_vectors(
   dpi: int = 220,
   legend_r_value: float = 0.1,
 ):
+  """Overlay R_0/theta graduation vectors on a sky cutout using its WCS.
+
+  Vector length is `abs(R_0) * vector_scale_arcsec` arcsec (minimum 0.5
+  arcsec); offset position angle is (90 - theta_deg) degrees east of north.
+  Draws a reference vector for `legend_r_value` and returns the number of
+  finite vectors drawn.
+  """
   output_path.parent.mkdir(parents=True, exist_ok=True)
   fig = plt.figure(figsize=(10, 10))
   ax = fig.add_subplot(111, projection=wcs)
@@ -346,7 +419,9 @@ def save_sky_overlay_with_vectors(
 
     center = SkyCoord(ra=ra * u.deg, dec=dec * u.deg, frame="icrs")
 
-    length_arcsec = max(abs(r_value) * float(vector_scale_arcsec), 0.5)
+    length_arcsec = max(
+      abs(r_value) * float(vector_scale_arcsec), MIN_VECTOR_LENGTH_ARCSEC
+    )
     half_length = 0.5 * length_arcsec * u.arcsec
 
     position_angle = (90.0 - theta_deg) * u.deg
@@ -375,7 +450,7 @@ def save_sky_overlay_with_vectors(
   if arcsec_per_pixel > 0 and np.isfinite(arcsec_per_pixel):
     legend_arcsec = abs(float(legend_r_value)) * float(vector_scale_arcsec)
     legend_pixel_length = legend_arcsec / arcsec_per_pixel
-    legend_pixel_length = max(legend_pixel_length, 8.0)
+    legend_pixel_length = max(legend_pixel_length, MIN_LEGEND_VECTOR_LENGTH_PX)
 
     x_size = sky_image.shape[1]
     y_size = sky_image.shape[0]

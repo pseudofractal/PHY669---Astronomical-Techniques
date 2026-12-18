@@ -52,6 +52,7 @@ MODE_SPECS = [
 
 
 def resolve_labels_path(path: Path | None) -> Path | None:
+  """Return `path` when it exists, otherwise None (auto mode)."""
   if path is None:
     return None
   if not path.exists():
@@ -60,6 +61,10 @@ def resolve_labels_path(path: Path | None) -> Path | None:
 
 
 def run_mode(spec: dict):
+  """Run the pipeline for one mode spec and write diagnostics/overlay files.
+
+  Returns `(diagnostics, final_xy, out_table_dir, out_vis_dir)`.
+  """
   mode_key = spec["mode_key"]
   out_table_dir = Path("tables/modes") / mode_key
   out_vis_dir = Path("visualizations/modes") / mode_key
@@ -111,6 +116,7 @@ def run_mode(spec: dict):
 def summarize_mode(
   mode_key: str, title: str, diagnostics: pd.DataFrame, manual_labels_path: Path | None
 ):
+  """Summarize quality counts and median metric values for one mode."""
   if len(diagnostics) == 0:
     return {
       "mode_key": mode_key,
@@ -151,6 +157,7 @@ def summarize_mode(
 
 
 def make_comparison_figures(summary: pd.DataFrame):
+  """Save bar/line comparison of quality flags and metrics across ok modes."""
   vis_out = Path("visualizations/modes")
   vis_out.mkdir(parents=True, exist_ok=True)
 
@@ -184,6 +191,7 @@ def make_comparison_figures(summary: pd.DataFrame):
 
 
 def write_report_section(summary: pd.DataFrame):
+  """Write the Typst multi-mode summary table and figure section."""
   rows = []
   for _, r in summary.iterrows():
     rows.extend(
@@ -233,6 +241,7 @@ def write_report_section(summary: pd.DataFrame):
 
 
 def main():
+  """Run all four manual/auto long/short modes and write comparison outputs."""
   summary_rows = []
 
   for spec in MODE_SPECS:

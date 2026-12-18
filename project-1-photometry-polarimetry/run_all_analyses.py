@@ -7,11 +7,13 @@ import sys
 
 
 def run_cmd(cmd: list[str]):
+  """Print and run a subprocess command, raising on non-zero exit."""
   print("$", " ".join(cmd))
   subprocess.run(cmd, check=True)
 
 
 def ensure_manual_inputs(strict: bool):
+  """Raise FileNotFoundError for missing label CSVs when `strict` is True."""
   required = [
     Path("tables/manual_pair_labels.csv"),
     Path("tables/manual_pair_labels_short.csv"),
@@ -25,6 +27,7 @@ def ensure_manual_inputs(strict: bool):
 
 
 def main():
+  """Run all analysis modes and optionally compile the Typst report."""
   parser = ArgumentParser(
     description="Run all 4 polarimetry analyses (manual/auto x long/short) and rebuild report"
   )

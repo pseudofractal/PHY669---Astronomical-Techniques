@@ -1,23 +1,63 @@
-import warnings
+"""Spectroscopic redshift estimation and Hubble constant inference.
+
+Loads reduced galaxy spectra from FITS files, subtracts sky and continuum
+baselines, filters significant emission-line segments, matches observed peaks
+against a rest-frame line catalog, and estimates H0 from galaxy distances.
+Wavelengths are in Angstrom, distances in Mpc, and velocities in km/s.
+"""
+
 from dataclasses import dataclass
-from os import listdir
+from pathlib import Path
 
 import astropy.io.fits as fits
 import matplotlib.pyplot as plt
 import numpy as np
 
-warnings.filterwarnings("ignore")
+PROJECT_DIR = Path(__file__).resolve().parent
+DATA_DIR = PROJECT_DIR / "data"
+VIS_DIR = PROJECT_DIR / "visualizations"
+INITIAL_VIS_DIR = VIS_DIR / "initial"
+BASELINE_CORRECTED_VIS_DIR = VIS_DIR / "baseline_corrected"
+LINE_FILTERED_VIS_DIR = VIS_DIR / "line_filtered"
 
+SPEED_OF_LIGHT_KM_S = 299792.458
+BASELINE_POLY_DEGREE = 4
+BASELINE_OUTLIER_PERCENTILE = 80.0
 
-@dataclass
-class Spectrum:
-  name: str
-  wavelength: np.ndarray
-  flux: np.ndarray
-  error: np.ndarray
-  model: np.ndarray
+DEFAULT_SNR_THRESHOLD = 2.5
+DEFAULT_PEAK_SNR_THRESHOLD = 5.0
+DEFAULT_MIN_LINE_WIDTH_PIXELS = 3
 
+DEFAULT_VOTE_BIN_WIDTH = 0.01
+DEFAULT_MIN_UNIQUE_PEAKS = 2
+DEFAULT_MIN_UNIQUE_LINES = 2
+DEFAULT_TOP_N_GROUPS = 5
 
+DEFAULT_BEST_REDSHIFT_BIN_WIDTH = 0.005
+DEFAULT_WAVELENGTH_TOLERANCE_ANGSTROM = 12.0
+
+MATCHED_PREDICTED_LINE_SCORE_WEIGHT = 5.0
+UNIQUE_MATCHED_LINE_SCORE_WEIGHT = 3.0
+UNMATCHED_PREDICTED_LINE_SCORE_PENALTY = 2.5
+UNMATCHED_OBSERVED_PEAK_SCORE_PENALTY = 0.5
+MEAN_RESIDUAL_SCORE_PENALTY = 0.25
+
+H0_OUTLIER_LOWER_FACTOR = 0.8
+H0_OUTLIER_UPPER_FACTOR = 1.2
+HUBBLE_FIT_CURVE_SAMPLES = 500
+
+# Object names match sorted FITS filename stems; distances are in Mpc.
+GALAXY_DISTANCES_MPC: dict[str, float] = {
+  "spec-0555-52266-0558": 13.35,
+  "spec-1603-53119-0205": 164.54,
+  "spec-1617-53112-0467": 7668.09,
+  "spec-1818-54539-0147": 6656.11,
+  "spec-2241-54169-0185": 75.39,
+  "spec-2618-54506-0310": 59.32,
+  "spec-5193-56066-0534": 8021.11,
+}
+
+# Rest-frame catalog wavelengths are in Angstrom.
 LINE_CATALOG = [
   {"name": "CIII", "wavelengths": [1908.7]},
   {"name": "CIV", "wavelengths": [1548.2]},
@@ -33,76 +73,138 @@ LINE_CATALOG = [
 ]
 
 
-def load_fits_file(DIRECTORY_PATH: str) -> list[Spectrum]:
-  file_names = listdir(DIRECTORY_PATH)
-  return_data = []
-  for name in file_names:
-    path = f"{DIRECTORY_PATH}/{name}"
-    with fits.open(path) as hdul:
+@dataclass
+class Spectrum:
+  """Galaxy spectrum arrays with wavelengths in Angstrom.
+
+  Attributes:
+    name: Object identifier derived from the FITS filename stem.
+    wavelength: Observed wavelengths in Angstrom.
+    flux: Sky-subtracted, baseline-corrected flux per pixel (FITS units).
+    error: Flux uncertainty per pixel from the inverse variance array.
+    model: Model flux values per pixel (FITS units).
+  """
+
+  name: str
+  wavelength: np.ndarray
+  flux: np.ndarray
+  error: np.ndarray
+  model: np.ndarray
+
+
+@dataclass
+class RedshiftCandidate:
+  """Candidate redshift from matching an observed peak to a catalog line.
+
+  Attributes:
+    line_name: Rest-frame catalog line identifier.
+    rest_wavelength: Rest-frame line wavelength in Angstrom.
+    observed_wavelength: Observed peak wavelength in Angstrom.
+    redshift: Dimensionless redshift z = observed / rest - 1.
+  """
+
+  line_name: str
+  rest_wavelength: float
+  observed_wavelength: float
+  redshift: float
+
+
+def load_fits_file(directory_path: Path = DATA_DIR) -> list[Spectrum]:
+  """Load FITS spectra from a directory in sorted filename order.
+
+  Extracts pixels with positive inverse variance, converts log10 wavelengths
+  to Angstrom, subtracts sky from flux, and keeps positive-flux pixels. Saves
+  an initial observed/model spectrum figure for each input file.
+
+  Args:
+    directory_path: Directory containing input FITS spectra.
+
+  Returns:
+    Spectra ordered by filename.
+  """
+  spectra: list[Spectrum] = []
+  INITIAL_VIS_DIR.mkdir(parents=True, exist_ok=True)
+
+  for fits_path in sorted(directory_path.glob("*.fits")):
+    with fits.open(fits_path) as hdul:
       data = hdul["COADD"].data
 
-      mask = data["ivar"] > 0
-      wavelength = 10 ** data["loglam"][mask]
-      flux = data["flux"][mask]
-      ivar = data["ivar"][mask]
-      model = data["model"][mask]
-      sky = data["sky"][mask]
+      valid_ivar_mask = data["ivar"] > 0
+      wavelength_angstrom = 10 ** data["loglam"][valid_ivar_mask]
+      flux = data["flux"][valid_ivar_mask]
+      inverse_variance = data["ivar"][valid_ivar_mask]
+      model = data["model"][valid_ivar_mask]
+      sky = data["sky"][valid_ivar_mask]
 
       flux -= sky
-      valid = flux > 0
-      wavelength = wavelength[valid]
-      flux = flux[valid]
-      ivar = ivar[valid]
-      model = model[valid]
+      positive_flux_mask = flux > 0
+      wavelength_angstrom = wavelength_angstrom[positive_flux_mask]
+      flux = flux[positive_flux_mask]
+      inverse_variance = inverse_variance[positive_flux_mask]
+      model = model[positive_flux_mask]
 
-      error = 1 / np.sqrt(ivar)
-
-      return_data.append(
+      flux_error = 1.0 / np.sqrt(inverse_variance)
+      spectrum_name = fits_path.stem
+      spectra.append(
         Spectrum(
-          name=name.split(".")[0],
-          wavelength=wavelength,
+          name=spectrum_name,
+          wavelength=wavelength_angstrom,
           flux=flux,
-          error=error,
+          error=flux_error,
           model=model,
         )
       )
 
       plt.figure()
-      plt.plot(wavelength, flux, label="Observed")
-      plt.plot(wavelength, model, label="Model")
+      plt.plot(wavelength_angstrom, flux, label="Observed")
+      plt.plot(wavelength_angstrom, model, label="Model")
       plt.legend()
-      plt.title(f"{name.split('.')[0]}")
-      plt.savefig(f"visualizations/initial/{name.split('.')[0]}.png")
+      plt.title(spectrum_name)
+      plt.savefig(INITIAL_VIS_DIR / f"{spectrum_name}.png")
       plt.close()
 
-  print("Processed Intial Data")
-  return return_data
+  print("Processed Initial Data")
+  return spectra
 
 
 def baseline_correction(spectrum: Spectrum) -> None:
+  """Remove a polynomial continuum baseline from a spectrum in place.
+
+  Fits an initial polynomial baseline, masks high-residual pixels to avoid
+  emission-line bias, refits the continuum, and retains only positive
+  corrected flux samples. Wavelengths are in Angstrom. Saves a comparison
+  figure.
+
+  Args:
+    spectrum: Spectrum to correct in place.
+  """
   original_wavelength = spectrum.wavelength.copy()
   original_flux = spectrum.flux.copy()
 
-  initial_poly_degrees = np.polyfit(spectrum.wavelength, spectrum.flux, deg=4)
-  initial_baseline = np.polyval(initial_poly_degrees, spectrum.wavelength)
+  initial_poly_coefficients = np.polyfit(
+    spectrum.wavelength, spectrum.flux, deg=BASELINE_POLY_DEGREE
+  )
+  initial_baseline = np.polyval(initial_poly_coefficients, spectrum.wavelength)
 
   residual = spectrum.flux - initial_baseline
-  threshold = np.percentile(np.abs(residual), 80)
-  residual_mask = np.abs(residual) < threshold
+  residual_threshold = np.percentile(np.abs(residual), BASELINE_OUTLIER_PERCENTILE)
+  inlier_mask = np.abs(residual) < residual_threshold
 
-  wavelength = spectrum.wavelength[residual_mask]
-  flux = spectrum.flux[residual_mask]
+  inlier_wavelength = spectrum.wavelength[inlier_mask]
+  inlier_flux = spectrum.flux[inlier_mask]
 
-  corrected_poly_degrees = np.polyfit(wavelength, flux, deg=4)
-  corrected_baseline = np.polyval(corrected_poly_degrees, spectrum.wavelength)
-  corrected_spectrum = spectrum.flux - corrected_baseline
+  corrected_poly_coefficients = np.polyfit(
+    inlier_wavelength, inlier_flux, deg=BASELINE_POLY_DEGREE
+  )
+  corrected_baseline = np.polyval(corrected_poly_coefficients, spectrum.wavelength)
+  corrected_flux = spectrum.flux - corrected_baseline
 
-  positive_mask = corrected_spectrum > 0
+  positive_flux_mask = corrected_flux > 0
 
-  spectrum.wavelength = spectrum.wavelength[positive_mask]
-  spectrum.flux = corrected_spectrum[positive_mask]
-  spectrum.error = spectrum.error[positive_mask]
-  spectrum.model = spectrum.model[positive_mask]
+  spectrum.wavelength = spectrum.wavelength[positive_flux_mask]
+  spectrum.flux = corrected_flux[positive_flux_mask]
+  spectrum.error = spectrum.error[positive_flux_mask]
+  spectrum.model = spectrum.model[positive_flux_mask]
 
   plt.figure(figsize=(12, 6))
   plt.plot(original_wavelength, original_flux, label="Original Flux", alpha=0.7)
@@ -112,8 +214,9 @@ def baseline_correction(spectrum: Spectrum) -> None:
   plt.xlabel("Wavelength")
   plt.ylabel("Flux")
   plt.legend()
-  plt.title(f"{spectrum.name}")
-  plt.savefig(f"visualizations/baseline_corrected/{spectrum.name}.png")
+  plt.title(spectrum.name)
+  BASELINE_CORRECTED_VIS_DIR.mkdir(parents=True, exist_ok=True)
+  plt.savefig(BASELINE_CORRECTED_VIS_DIR / f"{spectrum.name}.png")
   plt.close()
 
   print(f"Baseline Correction Completed for {spectrum.name}")
@@ -121,94 +224,128 @@ def baseline_correction(spectrum: Spectrum) -> None:
 
 def line_filter(
   spectrum: Spectrum,
-  snr_threshold: float = 2.5,
-  peak_snr_threshold: float = 5.0,
-  min_width: int = 3,
+  snr_threshold: float = DEFAULT_SNR_THRESHOLD,
+  peak_snr_threshold: float = DEFAULT_PEAK_SNR_THRESHOLD,
+  min_width: int = DEFAULT_MIN_LINE_WIDTH_PIXELS,
 ) -> None:
+  """Zero flux outside significant contiguous emission-line segments.
+
+  Computes per-pixel SNR from flux and uncertainty, groups contiguous pixels
+  above ``snr_threshold`` into segments, and retains segments at least
+  ``min_width`` pixels wide whose peak SNR reaches ``peak_snr_threshold`` and
+  whose maximum-flux pixel is not at a segment endpoint. Modifies
+  ``spectrum.flux`` in place and saves a before/after figure.
+
+  Args:
+    spectrum: Spectrum to filter in place (wavelengths in Angstrom).
+    snr_threshold: Minimum per-pixel signal-to-noise ratio for candidates.
+    peak_snr_threshold: Minimum peak signal-to-noise ratio per segment.
+    min_width: Minimum segment width in pixels.
+  """
   original_flux = spectrum.flux.copy()
 
-  valid_error = np.isfinite(spectrum.error) & (spectrum.error > 0)
+  valid_error_mask = np.isfinite(spectrum.error) & (spectrum.error > 0)
   snr = np.zeros_like(spectrum.flux, dtype=float)
-  snr[valid_error] = spectrum.flux[valid_error] / spectrum.error[valid_error]
+  snr[valid_error_mask] = (
+    spectrum.flux[valid_error_mask] / spectrum.error[valid_error_mask]
+  )
 
   candidate_mask = (spectrum.flux > 0) & (snr >= snr_threshold)
+  candidate_indices = np.flatnonzero(candidate_mask)
+  keep_segment_mask = np.zeros_like(candidate_mask, dtype=bool)
 
-  candidate_idx = np.where(candidate_mask)[0]
-  final_mask = np.zeros_like(candidate_mask, dtype=bool)
+  if candidate_indices.size > 0:
+    split_indices = np.where(np.diff(candidate_indices) > 1)[0] + 1
+    segments = np.split(candidate_indices, split_indices)
 
-  if len(candidate_idx) > 0:
-    splits = np.where(np.diff(candidate_idx) > 1)[0] + 1
-    segments = np.split(candidate_idx, splits)
-
-    for seg in segments:
-      if len(seg) < min_width:
+    for segment in segments:
+      if segment.size < min_width:
         continue
 
-      seg_flux = spectrum.flux[seg]
-      seg_snr = snr[seg]
-
-      if np.max(seg_snr) < peak_snr_threshold:
+      segment_snr = snr[segment]
+      if np.max(segment_snr) < peak_snr_threshold:
         continue
 
-      peak_local_idx = np.argmax(seg_flux)
-      if peak_local_idx == 0 or peak_local_idx == len(seg) - 1:
+      peak_local_index = int(np.argmax(spectrum.flux[segment]))
+      if peak_local_index == 0 or peak_local_index == segment.size - 1:
         continue
 
-      final_mask[seg] = True
+      keep_segment_mask[segment] = True
 
-  spectrum.flux[~final_mask] = 0.0
+  spectrum.flux[~keep_segment_mask] = 0.0
 
   plt.figure(figsize=(12, 6))
   plt.plot(spectrum.wavelength, original_flux, label="Before Filtering", alpha=0.7)
   plt.plot(spectrum.wavelength, spectrum.flux, label="After Filtering", alpha=0.9)
   plt.xlabel("Wavelength")
   plt.ylabel("Flux")
-  plt.title(f"{spectrum.name}")
+  plt.title(spectrum.name)
   plt.legend()
-  plt.savefig(f"visualizations/line_filtered/{spectrum.name}.png")
+  LINE_FILTERED_VIS_DIR.mkdir(parents=True, exist_ok=True)
+  plt.savefig(LINE_FILTERED_VIS_DIR / f"{spectrum.name}.png")
   plt.close()
 
   print(f"Line Filtering Completed for {spectrum.name}")
 
 
-@dataclass
-class RedshiftCandidate:
-  line_name: str
-  rest_wavelength: float
-  observed_wavelength: float
-  redshift: float
+def find_segment_peak_wavelengths(spectrum: Spectrum) -> np.ndarray:
+  """Find one peak wavelength per contiguous positive-flux segment.
+
+  Each segment is a run of adjacent pixels with positive flux; its peak is the
+  pixel with maximum flux within that run.
+
+  Args:
+    spectrum: Spectrum whose flux and wavelength arrays are inspected.
+
+  Returns:
+    Peak wavelengths in Angstrom, preserving the input wavelength dtype.
+    Returns an empty array when no positive-flux pixels exist.
+  """
+  wavelength_dtype = spectrum.wavelength.dtype
+  nonzero_mask = spectrum.flux > 0
+  nonzero_indices = np.flatnonzero(nonzero_mask)
+  if nonzero_indices.size == 0:
+    return np.array([], dtype=wavelength_dtype)
+
+  split_indices = np.where(np.diff(nonzero_indices) > 1)[0] + 1
+  segments = np.split(nonzero_indices, split_indices)
+
+  peak_wavelengths = []
+  for segment in segments:
+    segment_flux = spectrum.flux[segment]
+    peak_local_index = int(np.argmax(segment_flux))
+    peak_index = segment[peak_local_index]
+    peak_wavelengths.append(spectrum.wavelength[peak_index])
+  return np.array(peak_wavelengths, dtype=wavelength_dtype)
 
 
 def candidate_redshifts(spectrum: Spectrum) -> list[RedshiftCandidate]:
-  nonzero_mask = spectrum.flux > 0
-  peak_idx = np.where(nonzero_mask)[0]
+  """Generate redshift candidates from observed peaks and rest-frame lines.
 
-  if len(peak_idx) == 0:
-    return []
+  For each observed peak wavelength and catalog line, computes
+  z = observed / rest - 1 and keeps non-negative redshifts.
 
-  splits = np.where(np.diff(peak_idx) > 1)[0] + 1
-  segments = np.split(peak_idx, splits)
+  Args:
+    spectrum: Baseline-corrected, line-filtered spectrum (wavelengths in
+      Angstrom).
 
-  observed_peaks = []
-  for seg in segments:
-    seg_flux = spectrum.flux[seg]
-    peak_local_idx = np.argmax(seg_flux)
-    peak_global_idx = seg[peak_local_idx]
-    observed_peaks.append(spectrum.wavelength[peak_global_idx])
+  Returns:
+    Candidate redshift hypotheses for all observed peak/line pairings.
+  """
+  observed_peaks_angstrom = find_segment_peak_wavelengths(spectrum)
+  candidates: list[RedshiftCandidate] = []
 
-  candidates = []
-
-  for observed_lambda in observed_peaks:
+  for observed_wavelength_angstrom in observed_peaks_angstrom:
     for line in LINE_CATALOG:
-      for rest_lambda in line["wavelengths"]:
-        z = (observed_lambda / rest_lambda) - 1
-        if z >= 0:
+      for rest_wavelength_angstrom in line["wavelengths"]:
+        redshift = (observed_wavelength_angstrom / rest_wavelength_angstrom) - 1
+        if redshift >= 0:
           candidates.append(
             RedshiftCandidate(
               line_name=line["name"],
-              rest_wavelength=rest_lambda,
-              observed_wavelength=observed_lambda,
-              redshift=z,
+              rest_wavelength=rest_wavelength_angstrom,
+              observed_wavelength=observed_wavelength_angstrom,
+              redshift=redshift,
             )
           )
 
@@ -217,11 +354,28 @@ def candidate_redshifts(spectrum: Spectrum) -> list[RedshiftCandidate]:
 
 def vote_redshifts(
   candidates: list[RedshiftCandidate],
-  bin_width: float = 0.01,
-  min_unique_peaks: int = 2,
-  min_unique_lines: int = 2,
-  top_n: int = 5,
+  bin_width: float = DEFAULT_VOTE_BIN_WIDTH,
+  min_unique_peaks: int = DEFAULT_MIN_UNIQUE_PEAKS,
+  min_unique_lines: int = DEFAULT_MIN_UNIQUE_LINES,
+  top_n: int = DEFAULT_TOP_N_GROUPS,
 ) -> list[list[RedshiftCandidate]]:
+  """Group candidate redshifts into bins and select best-supported groups.
+
+  Candidates are assigned to bins of width ``bin_width`` in redshift, adjacent
+  occupied bins are merged, and groups are filtered by minimum numbers of
+  unique observed peaks and unique spectral lines. Groups are ranked by
+  unique peaks, unique lines, and total candidate count.
+
+  Args:
+    candidates: Redshift candidates from observed peak/line pairings.
+    bin_width: Redshift bin width (dimensionless).
+    min_unique_peaks: Minimum unique observed wavelengths required.
+    min_unique_lines: Minimum unique catalog line names required.
+    top_n: Maximum number of groups to return.
+
+  Returns:
+    Up to ``top_n`` candidate groups sorted from strongest to weakest support.
+  """
   if not candidates:
     return []
 
@@ -232,22 +386,22 @@ def vote_redshifts(
     bins.setdefault(bin_index, []).append(candidate)
 
   merged_bins: list[list[RedshiftCandidate]] = []
-  used = set()
+  used_bins: set[int] = set()
 
   sorted_indices = sorted(bins.keys())
   for index in sorted_indices:
-    if index in used:
+    if index in used_bins:
       continue
 
     current = []
     for neighbor in (index - 1, index, index + 1):
       if neighbor in bins:
         current.extend(bins[neighbor])
-        used.add(neighbor)
+        used_bins.add(neighbor)
 
     merged_bins.append(current)
 
-  scored_bins = []
+  scored_bins: list[tuple[int, int, int, float, list[RedshiftCandidate]]] = []
 
   for group in merged_bins:
     unique_peaks = {round(candidate.observed_wavelength, 3) for candidate in group}
@@ -258,12 +412,13 @@ def vote_redshifts(
     if len(unique_lines) < min_unique_lines:
       continue
 
+    median_redshift = float(np.median([candidate.redshift for candidate in group]))
     scored_bins.append(
       (
         len(unique_peaks),
         len(unique_lines),
         len(group),
-        np.median([candidate.redshift for candidate in group]),
+        median_redshift,
         group,
       )
     )
@@ -273,84 +428,37 @@ def vote_redshifts(
   return [item[-1] for item in scored_bins[:top_n]]
 
 
-def validate_redshift(
-  spectrum: Spectrum,
-  group: list[RedshiftCandidate],
-  wavelength_tolerance: float = 20.0,
-) -> tuple[float, dict[str, list[tuple[float, float, float]]], list[float]]:
-  z = np.median([candidate.redshift for candidate in group])
-
-  nonzero_mask = spectrum.flux > 0
-  peak_idx = np.where(nonzero_mask)[0]
-
-  if len(peak_idx) == 0:
-    return -np.inf, {}, []
-
-  splits = np.where(np.diff(peak_idx) > 1)[0] + 1
-  segments = np.split(peak_idx, splits)
-
-  observed_peaks = []
-  for seg in segments:
-    seg_flux = spectrum.flux[seg]
-    peak_local_idx = np.argmax(seg_flux)
-    peak_global_idx = seg[peak_local_idx]
-    observed_peaks.append(spectrum.wavelength[peak_global_idx])
-
-  observed_peaks = np.array(observed_peaks)
-  min_wave = spectrum.wavelength.min()
-  max_wave = spectrum.wavelength.max()
-
-  matches: dict[str, list[tuple[float, float, float]]] = {}
-  used_peak_indices = set()
-  residuals = []
-
-  for line in LINE_CATALOG:
-    line_name = line["name"]
-    for rest_wavelength in line["wavelengths"]:
-      predicted = rest_wavelength * (1 + z)
-
-      if not (min_wave <= predicted <= max_wave):
-        continue
-
-      if len(observed_peaks) == 0:
-        continue
-
-      distances = np.abs(observed_peaks - predicted)
-      nearest_index = int(np.argmin(distances))
-      nearest_distance = float(distances[nearest_index])
-
-      if nearest_distance <= wavelength_tolerance:
-        used_peak_indices.add(nearest_index)
-        residuals.append(nearest_distance)
-        matches.setdefault(line_name, []).append(
-          (rest_wavelength, predicted, float(observed_peaks[nearest_index]))
-        )
-
-  matched_line_count = sum(len(value) for value in matches.values())
-  unique_line_count = len(matches)
-  unique_peak_count = len(used_peak_indices)
-  mean_residual = np.mean(residuals) if residuals else wavelength_tolerance
-
-  score = (
-    4.0 * unique_line_count
-    + 3.0 * unique_peak_count
-    + 1.0 * matched_line_count
-    - 0.15 * mean_residual
-  )
-
-  return score, matches, residuals
-
-
 def best_redshift(
   spectrum: Spectrum,
-  bin_width: float = 0.005,
-  wavelength_tolerance: float = 12.0,
-  min_unique_peaks: int = 2,
-  min_unique_lines: int = 2,
-  top_n: int = 5,
+  bin_width: float = DEFAULT_BEST_REDSHIFT_BIN_WIDTH,
+  wavelength_tolerance: float = DEFAULT_WAVELENGTH_TOLERANCE_ANGSTROM,
+  min_unique_peaks: int = DEFAULT_MIN_UNIQUE_PEAKS,
+  min_unique_lines: int = DEFAULT_MIN_UNIQUE_LINES,
+  top_n: int = DEFAULT_TOP_N_GROUPS,
 ) -> tuple[
   float | None, float, list[tuple[str, float, float, float]], list[RedshiftCandidate]
 ]:
+  """Select the best redshift via forward validation of candidate groups.
+
+  For each voted redshift group, predicts catalog line wavelengths at the
+  group's median redshift, matches them one-to-one to observed peaks within
+  ``wavelength_tolerance`` Angstrom by greedily pairing smallest residuals,
+  and scores the hypothesis by matched/unmatched lines and mean residual.
+
+  Args:
+    spectrum: Baseline-corrected, line-filtered spectrum (wavelengths in
+      Angstrom).
+    bin_width: Redshift bin width used for voting (dimensionless).
+    wavelength_tolerance: Maximum absolute wavelength match error in Angstrom.
+    min_unique_peaks: Minimum unique peaks per candidate group.
+    min_unique_lines: Minimum unique lines per candidate group.
+    top_n: Number of voting groups to validate.
+
+  Returns:
+    Tuple of (best redshift or None, best score, one-to-one matches as
+    (line_name, rest_wavelength, predicted_wavelength, observed_wavelength),
+    and the candidate group supporting the best score).
+  """
   candidates = candidate_redshifts(spectrum)
 
   if not candidates:
@@ -367,31 +475,18 @@ def best_redshift(
   if not groups:
     return None, float("-inf"), [], []
 
-  nonzero_mask = spectrum.flux > 0
-  peak_idx = np.where(nonzero_mask)[0]
-
-  if len(peak_idx) == 0:
+  observed_peaks = find_segment_peak_wavelengths(spectrum)
+  if observed_peaks.size == 0:
     return None, float("-inf"), [], []
+  observed_peaks = observed_peaks.astype(float)
 
-  splits = np.where(np.diff(peak_idx) > 1)[0] + 1
-  segments = np.split(peak_idx, splits)
+  min_wavelength_angstrom = float(np.min(spectrum.wavelength))
+  max_wavelength_angstrom = float(np.max(spectrum.wavelength))
 
-  observed_peaks = []
-  for seg in segments:
-    seg_flux = spectrum.flux[seg]
-    peak_local_idx = np.argmax(seg_flux)
-    peak_global_idx = seg[peak_local_idx]
-    observed_peaks.append(float(spectrum.wavelength[peak_global_idx]))
-
-  observed_peaks = np.array(observed_peaks, dtype=float)
-
-  min_wave = float(np.min(spectrum.wavelength))
-  max_wave = float(np.max(spectrum.wavelength))
-
-  best_z = None
+  best_z: float | None = None
   best_score = float("-inf")
-  best_matches = []
-  best_group = []
+  best_matches: list[tuple[str, float, float, float]] = []
+  best_group: list[RedshiftCandidate] = []
 
   for group in groups:
     z = float(np.median([candidate.redshift for candidate in group]))
@@ -399,48 +494,62 @@ def best_redshift(
     predicted_lines = []
     for line in LINE_CATALOG:
       line_name = line["name"]
-      for rest_wavelength in line["wavelengths"]:
-        predicted = rest_wavelength * (1 + z)
-        if min_wave <= predicted <= max_wave:
-          predicted_lines.append((line_name, float(rest_wavelength), float(predicted)))
+      for rest_wavelength_angstrom in line["wavelengths"]:
+        predicted_wavelength_angstrom = rest_wavelength_angstrom * (1 + z)
+        if (
+          min_wavelength_angstrom
+          <= predicted_wavelength_angstrom
+          <= max_wavelength_angstrom
+        ):
+          predicted_lines.append(
+            (
+              line_name,
+              float(rest_wavelength_angstrom),
+              float(predicted_wavelength_angstrom),
+            )
+          )
 
     if not predicted_lines:
       continue
 
-    all_pairs = []
-    for predicted_index, (line_name, rest_wavelength, predicted) in enumerate(
-      predicted_lines
-    ):
-      for observed_index, observed in enumerate(observed_peaks):
-        delta = abs(observed - predicted)
-        if delta <= wavelength_tolerance:
-          all_pairs.append(
+    candidate_pairs = []
+    for predicted_index, (
+      line_name,
+      rest_wavelength_angstrom,
+      predicted_wavelength_angstrom,
+    ) in enumerate(predicted_lines):
+      for observed_index, observed_wavelength_angstrom in enumerate(observed_peaks):
+        residual_angstrom = abs(
+          observed_wavelength_angstrom - predicted_wavelength_angstrom
+        )
+        if residual_angstrom <= wavelength_tolerance:
+          candidate_pairs.append(
             (
-              delta,
+              residual_angstrom,
               predicted_index,
               observed_index,
               line_name,
-              rest_wavelength,
-              predicted,
-              observed,
+              rest_wavelength_angstrom,
+              predicted_wavelength_angstrom,
+              observed_wavelength_angstrom,
             )
           )
 
-    all_pairs.sort(key=lambda item: item[0])
+    candidate_pairs.sort(key=lambda item: item[0])
 
     used_predicted = set()
     used_observed = set()
     matches = []
 
     for (
-      delta,
+      _,
       predicted_index,
       observed_index,
       line_name,
-      rest_wavelength,
-      predicted,
-      observed,
-    ) in all_pairs:
+      rest_wavelength_angstrom,
+      predicted_wavelength_angstrom,
+      observed_wavelength_angstrom,
+    ) in candidate_pairs:
       if predicted_index in used_predicted:
         continue
       if observed_index in used_observed:
@@ -448,22 +557,29 @@ def best_redshift(
 
       used_predicted.add(predicted_index)
       used_observed.add(observed_index)
-      matches.append((line_name, rest_wavelength, predicted, observed))
+      matches.append(
+        (
+          line_name,
+          rest_wavelength_angstrom,
+          predicted_wavelength_angstrom,
+          observed_wavelength_angstrom,
+        )
+      )
 
-    matched_predicted = len(used_predicted)
-    unmatched_predicted = len(predicted_lines) - matched_predicted
-    unmatched_observed = len(observed_peaks) - len(used_observed)
+    matched_predicted_count = len(used_predicted)
+    unmatched_predicted_count = len(predicted_lines) - matched_predicted_count
+    unmatched_observed_count = len(observed_peaks) - len(used_observed)
 
-    unique_lines_matched = len({match[0] for match in matches})
+    unique_matched_line_count = len({match[0] for match in matches})
     residuals = [abs(match[3] - match[2]) for match in matches]
     mean_residual = float(np.mean(residuals)) if residuals else wavelength_tolerance
 
     score = (
-      5.0 * matched_predicted
-      + 3.0 * unique_lines_matched
-      - 2.5 * unmatched_predicted
-      - 0.5 * unmatched_observed
-      - 0.25 * mean_residual
+      MATCHED_PREDICTED_LINE_SCORE_WEIGHT * matched_predicted_count
+      + UNIQUE_MATCHED_LINE_SCORE_WEIGHT * unique_matched_line_count
+      - UNMATCHED_PREDICTED_LINE_SCORE_PENALTY * unmatched_predicted_count
+      - UNMATCHED_OBSERVED_PEAK_SCORE_PENALTY * unmatched_observed_count
+      - MEAN_RESIDUAL_SCORE_PENALTY * mean_residual
     )
 
     if score > best_score:
@@ -480,45 +596,76 @@ def calculate_h0(
   redshifts: list[float],
   names: list[str] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, float]:
-  c = 299792.458
+  """Compute individual H0 estimates and an outlier-filtered origin fit.
 
-  distances = np.asarray(distances, dtype=float)
-  redshifts = np.asarray(redshifts, dtype=float)
+  Converts redshifts to velocities with the low-redshift approximation
+  v = c z, computes H0 = v / d for each galaxy, rejects points outside
+  0.8-1.2 times the median H0, and fits v = H0 d through the origin to the
+  remaining inliers. Saves a Hubble diagram and an H0 comparison bar chart.
 
-  if len(distances) != len(redshifts):
+  Args:
+    distances: Galaxy distances in Mpc.
+    redshifts: Dimensionless galaxy redshifts.
+    names: Optional object labels matching ``distances``.
+
+  Returns:
+    Tuple of (per-galaxy H0 values in km/s/Mpc, inlier mask, fitted H0 slope
+    in km/s/Mpc).
+
+  Raises:
+    ValueError: If input sequence lengths do not match.
+  """
+  distances_mpc = np.asarray(distances, dtype=float)
+  redshifts_array = np.asarray(redshifts, dtype=float)
+
+  if distances_mpc.size != redshifts_array.size:
     raise ValueError("distances and redshifts must have the same length")
 
-  if names is not None and len(names) != len(distances):
+  if names is not None and len(names) != distances_mpc.size:
     raise ValueError("names must have the same length as distances")
 
-  velocities = c * redshifts
-  h0_values = velocities / distances
+  velocities_km_s = SPEED_OF_LIGHT_KM_S * redshifts_array
+  h0_values_km_s_mpc = velocities_km_s / distances_mpc
 
-  median_h0 = np.median(h0_values)
-  keep_mask = (h0_values > 0.8 * median_h0) & (h0_values < 1.2 * median_h0)
+  median_h0 = float(np.median(h0_values_km_s_mpc))
+  inlier_mask = (h0_values_km_s_mpc > H0_OUTLIER_LOWER_FACTOR * median_h0) & (
+    h0_values_km_s_mpc < H0_OUTLIER_UPPER_FACTOR * median_h0
+  )
 
-  fit_distances = distances[keep_mask]
-  fit_velocities = velocities[keep_mask]
+  inlier_distances_mpc = distances_mpc[inlier_mask]
+  inlier_velocities_km_s = velocities_km_s[inlier_mask]
 
-  slope = np.sum(fit_distances * fit_velocities) / np.sum(fit_distances**2)
+  fitted_h0_km_s_mpc = np.sum(inlier_distances_mpc * inlier_velocities_km_s) / np.sum(
+    inlier_distances_mpc**2
+  )
 
   plt.figure(figsize=(10, 6))
-  plt.scatter(distances[keep_mask], velocities[keep_mask], label="Used in fit")
   plt.scatter(
-    distances[~keep_mask],
-    velocities[~keep_mask],
+    distances_mpc[inlier_mask],
+    velocities_km_s[inlier_mask],
+    label="Used in fit",
+  )
+  plt.scatter(
+    distances_mpc[~inlier_mask],
+    velocities_km_s[~inlier_mask],
     label="Rejected outliers",
     marker="x",
     s=100,
   )
 
-  x_fit = np.linspace(0, distances.max(), 500)
-  y_fit = slope * x_fit
-  plt.plot(x_fit, y_fit, label=f"Fit: v = {slope:.2f} d")
+  fit_distances_mpc = np.linspace(0, distances_mpc.max(), HUBBLE_FIT_CURVE_SAMPLES)
+  fit_velocities_km_s = fitted_h0_km_s_mpc * fit_distances_mpc
+  plt.plot(
+    fit_distances_mpc,
+    fit_velocities_km_s,
+    label=f"Fit: v = {fitted_h0_km_s_mpc:.2f} d",
+  )
 
   if names is not None:
-    for distance, velocity, name in zip(distances, velocities, names):
-      plt.annotate(name, (distance, velocity), fontsize=8, alpha=0.8)
+    for distance_mpc, velocity_km_s, name in zip(
+      distances_mpc, velocities_km_s, names, strict=True
+    ):
+      plt.annotate(name, (distance_mpc, velocity_km_s), fontsize=8, alpha=0.8)
 
   plt.xlabel("Distance (Mpc)")
   plt.ylabel("Velocity (km/s)")
@@ -526,75 +673,109 @@ def calculate_h0(
   plt.legend()
   plt.grid(True, alpha=0.3)
   plt.tight_layout()
-  plt.savefig("visualizations/h0_fit.png")
+  VIS_DIR.mkdir(parents=True, exist_ok=True)
+  plt.savefig(VIS_DIR / "h0_fit.png")
   plt.close()
 
   plt.figure(figsize=(10, 6))
-  x_positions = np.arange(len(h0_values))
+  bar_positions = np.arange(len(h0_values_km_s_mpc))
   labels = (
     names
     if names is not None
-    else [f"Object {index + 1}" for index in range(len(h0_values))]
+    else [f"Object {index + 1}" for index in range(len(h0_values_km_s_mpc))]
   )
 
-  bar_colors = ["tab:blue" if keep else "tab:red" for keep in keep_mask]
-  plt.bar(x_positions, h0_values, color=bar_colors)
-  plt.axhline(median_h0, linestyle="--", label=f"Median H₀ = {median_h0:.2f}")
-  plt.xticks(x_positions, labels, rotation=45, ha="right")
+  bar_colors = ["tab:blue" if is_inlier else "tab:red" for is_inlier in inlier_mask]
+  plt.bar(bar_positions, h0_values_km_s_mpc, color=bar_colors)
+  plt.axhline(
+    median_h0,
+    linestyle="--",
+    label=f"Median H₀ = {median_h0:.2f}",
+  )
+  plt.xticks(bar_positions, labels, rotation=45, ha="right")
   plt.ylabel("H₀ (km/s/Mpc)")
   plt.title("Calculated H₀ Values")
   plt.legend()
   plt.grid(True, axis="y", alpha=0.3)
   plt.tight_layout()
-  plt.savefig("visualizations/h0_values.png")
+  plt.savefig(VIS_DIR / "h0_values.png")
   plt.close()
 
-  return h0_values, keep_mask, slope
+  return h0_values_km_s_mpc, inlier_mask, fitted_h0_km_s_mpc
 
 
-def main():
-  data = load_fits_file("data")
+def resolve_galaxy_distances_mpc(spectra: list[Spectrum]) -> list[float]:
+  """Return configured galaxy distances in Mpc aligned with loaded spectra.
 
-  distances = [
-    13.35,
-    164.54,
-    7668.09,
-    6656.11,
-    75.39,
-    59.32,
-    8021.11,
-  ]
+  Validates that the number of spectra matches the configured distance table
+  and that every spectrum has a configured distance.
+
+  Args:
+    spectra: Loaded spectra in deterministic sorted order.
+
+  Returns:
+    Distances in Mpc for each spectrum in the same order.
+
+  Raises:
+    ValueError: If spectrum count or names do not match GALAXY_DISTANCES_MPC.
+  """
+  configured_count = len(GALAXY_DISTANCES_MPC)
+  if len(spectra) != configured_count:
+    raise ValueError(
+      f"Loaded {len(spectra)} spectra, but {configured_count} distances are "
+      "configured in GALAXY_DISTANCES_MPC"
+    )
+
+  distances_mpc: list[float] = []
+  for spectrum in spectra:
+    if spectrum.name not in GALAXY_DISTANCES_MPC:
+      raise ValueError(
+        f"Spectrum {spectrum.name!r} has no configured distance in GALAXY_DISTANCES_MPC"
+      )
+    distances_mpc.append(GALAXY_DISTANCES_MPC[spectrum.name])
+  return distances_mpc
+
+
+def main() -> None:
+  """Run the spectroscopy and Hubble constant analysis pipeline."""
+  spectra = load_fits_file(DATA_DIR)
+  distances_mpc = resolve_galaxy_distances_mpc(spectra)
 
   final_redshifts = []
   names = []
 
-  for spectra in data:
-    baseline_correction(spectra)
-    line_filter(spectra)
+  for spectrum in spectra:
+    baseline_correction(spectrum)
+    line_filter(spectrum)
 
-    z, score, matches, group = best_redshift(
-      spectra,
-      bin_width=0.005,
-      wavelength_tolerance=12.0,
-      min_unique_peaks=2,
-      min_unique_lines=2,
-      top_n=5,
+    redshift, _, _, _ = best_redshift(
+      spectrum,
+      bin_width=DEFAULT_BEST_REDSHIFT_BIN_WIDTH,
+      wavelength_tolerance=DEFAULT_WAVELENGTH_TOLERANCE_ANGSTROM,
+      min_unique_peaks=DEFAULT_MIN_UNIQUE_PEAKS,
+      min_unique_lines=DEFAULT_MIN_UNIQUE_LINES,
+      top_n=DEFAULT_TOP_N_GROUPS,
     )
 
-    print(f"\n{spectra.name}")
-    print(f"Best z = {z:.4f}" if z is not None else "No redshift found.")
+    print(f"\n{spectrum.name}")
+    if redshift is not None:
+      print(f"Best z = {redshift:.4f}")
+    else:
+      print("No redshift found.")
 
-    final_redshifts.append(0.0 if z is None else z)
-    names.append(spectra.name)
+    final_redshifts.append(0.0 if redshift is None else redshift)
+    names.append(spectrum.name)
 
-  h0_values, keep_mask, slope = calculate_h0(distances, final_redshifts, names)
+  h0_values, inlier_mask, fitted_h0 = calculate_h0(
+    distances_mpc, final_redshifts, names
+  )
 
   print("\nCalculated H0 values:")
-  for name, h0, keep in zip(names, h0_values, keep_mask):
-    status = "USED" if keep else "REJECTED"
-    print(f"{name}: {h0:.2f} km/s/Mpc [{status}]")
+  for name, h0_value, is_inlier in zip(names, h0_values, inlier_mask, strict=True):
+    status = "USED" if is_inlier else "REJECTED"
+    print(f"{name}: {h0_value:.2f} km/s/Mpc [{status}]")
 
-  print(f"\nBest-fit H0 (through origin, inliers only) = {slope:.2f} km/s/Mpc")
+  print(f"\nBest-fit H0 (through origin, inliers only) = {fitted_h0:.2f} km/s/Mpc")
 
 
 if __name__ == "__main__":

@@ -13,9 +13,19 @@ PLATE_THETA_DEGREES = {
   "p3": 45.0,
   "p4": 67.5,
 }
+# Fallback values mirror PhotometryConfig defaults for config-like objects.
+DEFAULT_MIN_BEAM_SNR = 3.0
+DEFAULT_MAX_COMPONENT_MATCH_DISTANCE_PX = 4.0
+# Minimum number of valid rows required to fit plate bias offsets.
+MIN_ROWS_FOR_PLATE_BIAS_FIT = 8
 
 
 def build_reference_star_catalog(reference_pair_table):
+  """Build the reference-star catalog from the reference plate pair table.
+
+  Adds per-star reference midpoint, E/O centroid coordinates, and pair
+  geometry (dx, dy, separation) in pixel units; returns sorted by star_id.
+  """
   if len(reference_pair_table) == 0:
     return pd.DataFrame()
 
@@ -42,6 +52,11 @@ def build_reference_star_catalog(reference_pair_table):
 
 
 def estimate_plate_translation(reference_image, target_image, upsample_factor):
+  """Measure the target-to-reference pixel translation of two stacked plates.
+
+  Returns shifts in (y, x) plus the opposite sign reference-to-target delta
+  convention used by the forced-photometry predictor.
+  """
   measured_shift, error, diffphase = phase_cross_correlation(
     reference_image,
     target_image,
@@ -61,6 +76,11 @@ def estimate_plate_translation(reference_image, target_image, upsample_factor):
 def build_plate_translation_table(
   stacked_products, reference_plate_name, upsample_factor
 ):
+  """Build per-plate registration shifts relative to the reference plate.
+
+  The reference plate has zero shift; other plates use phase correlation
+  against the reference stacked image. Rows are sorted by theta_deg.
+  """
   reference_image = stacked_products[reference_plate_name]["long_stacked"]
   rows = []
 
@@ -95,6 +115,7 @@ def build_plate_translation_table(
 
 
 def build_plate_beam_offset_table(plate_pair_products):
+  """Summarize each plate's median E/O beam offset (pixels) and pair count."""
   rows = []
 
   for plate_name, plate_products in plate_pair_products.items():
@@ -138,6 +159,13 @@ def refine_centroid_near_position(
   search_half_size=6,
   max_refinement_shift=3.0,
 ):
+  """Refine a source centroid within a local cutout around a predicted position.
+
+  Uses positive background-subtracted weights in a cutout of half-size
+  `search_half_size` pixels. If the local centroid shifts more than
+  `max_refinement_shift` pixels (or weights are non-positive), the predicted
+  position is kept and `centroid_locked` is False.
+  """
   x0 = int(round(predicted_x))
   y0 = int(round(predicted_y))
 
@@ -197,6 +225,14 @@ def refine_centroid_near_position(
 
 
 def compute_r_and_sigma_r(e_flux, o_flux, background_e, background_o):
+  """Compute R_alpha and its uncertainty from E/O net fluxes.
+
+  `e_flux`, `o_flux` are net beam fluxes (counts) and `background_e`,
+  `background_o` are background counts inside the apertures. R_alpha =
+  (I_E - I_O)/(I_E + I_O); beam variances use `sigma^2 = I + 2*I_B`.
+  Returns R_alpha and sigma_R_alpha as NaN with valid_R False if fluxes are
+  non-positive or the sum is non-positive.
+  """
   i_e = float(e_flux)
   i_o = float(o_flux)
   i_b_e = float(background_e)
@@ -272,6 +308,12 @@ def _resolve_plate_image(plate_products, exposure_mode="long"):
 
 
 def load_manual_label_table(labels_path, exposure_mode=None):
+  """Load and validate manual E/O label coordinates from a CSV file.
+
+  Returns an empty DataFrame when `labels_path` is None or missing. Validates
+  required columns, optional exposure_mode filtering and known plate names,
+  drops rows missing core coordinates, and adds `theta_deg` from plate name.
+  """
   if labels_path is None:
     return pd.DataFrame()
 
@@ -305,6 +347,7 @@ def build_reference_star_catalog_from_manual_labels(
   manual_label_table,
   reference_plate_name="p1",
 ):
+  """Build reference midpoints and pair geometry from manual labels on one plate."""
   ref = manual_label_table[
     manual_label_table["plate_name"] == reference_plate_name
   ].copy()
@@ -344,6 +387,11 @@ def build_plate_translation_table_from_manual_labels(
   reference_star_catalog,
   reference_plate_name="p1",
 ):
+  """Estimate per-plate midpoint translation from manual labels (pixels).
+
+  Uses median target-minus-reference midpoint offsets over shared star_ids;
+  the reference plate is zero and plates without matches are NaN.
+  """
   if len(manual_label_table) == 0 or len(reference_star_catalog) == 0:
     return pd.DataFrame()
 
@@ -397,6 +445,7 @@ def build_plate_translation_table_from_manual_labels(
 
 
 def build_plate_beam_offset_table_from_manual_labels(manual_label_table):
+  """Summarize per-plate median manual O-E beam offsets (pixels)."""
   if len(manual_label_table) == 0:
     return pd.DataFrame()
 
@@ -446,6 +495,13 @@ def build_forced_photometry_table_from_manual_labels(
   exposure_mode="long",
   reference_plate_name="p1",
 ):
+  """Measure forced aperture photometry at manual E/O labels for all plates.
+
+  Labels must match the reference plate star catalog; out-of-bounds
+  positions are skipped. Returns `(forced_table, reference_star_catalog,
+  plate_translation_table, plate_beam_offset_table)`; empty DataFrames are
+  returned if labels or the reference plate catalog are absent.
+  """
   if len(manual_label_table) == 0:
     return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 
@@ -516,7 +572,9 @@ def build_forced_photometry_table_from_manual_labels(
     if np.isfinite(r_values["sigma_O"]) and r_values["sigma_O"] > 0:
       snr_o = float(r_values["I_O"] / r_values["sigma_O"])
 
-    snr_threshold = float(getattr(photometry_config, "min_beam_snr", 3.0))
+    snr_threshold = float(
+      getattr(photometry_config, "min_beam_snr", DEFAULT_MIN_BEAM_SNR)
+    )
     snr_valid = np.isfinite(snr_e) and np.isfinite(snr_o)
     snr_valid = bool(
       snr_valid and (snr_e >= snr_threshold) and (snr_o >= snr_threshold)
@@ -605,6 +663,13 @@ def build_forced_photometry_table_from_manual_labels(
 
 
 def evaluate_mapping(forced_table, mapping):
+  """Score a candidate plate_name -> waveplate-angle mapping in degrees.
+
+  For stars measured at all four angles, computes q/u, null q/u significance
+  (opposite-angle averages divided by propagated uncertainty), and fit
+  chi2/2 against R_alpha = q cos(4 alpha) + u sin(4 alpha). Returns
+  `(summary_dict, per_star_table)` or `(None, None)` when no stars qualify.
+  """
   mapped = forced_table.copy()
   mapped["alpha_deg_test"] = mapped["plate_name"].map(mapping)
 
@@ -641,7 +706,7 @@ def evaluate_mapping(forced_table, mapping):
     null_q_sigmas = abs(null_q) / sigma_q if sigma_q > 0 else np.nan
     null_u_sigmas = abs(null_u) / sigma_u if sigma_u > 0 else np.nan
 
-    alpha = np.array([0.0, 22.5, 45.0, 67.5], dtype=float)
+    alpha = np.asarray(ANGLES, dtype=float)
     r = np.array([r0, r22, r45, r67], dtype=float)
     sigma = np.array([s0, s22, s45, s67], dtype=float)
 
@@ -686,10 +751,14 @@ def evaluate_mapping(forced_table, mapping):
 
 
 def find_best_plate_angle_mapping(forced_table):
+  """Test all 4! plate-to-waveplate-angle permutations and rank by score.
+
+  Returns the `evaluate_mapping` summary table sorted ascending by `score`.
+  """
   summaries = []
 
   for angle_perm in itertools.permutations(ANGLES):
-    mapping = dict(zip(PLATES, angle_perm))
+    mapping = dict(zip(PLATES, angle_perm, strict=True))
     summary, _ = evaluate_mapping(forced_table, mapping)
     if summary is not None:
       summaries.append(summary)
@@ -702,6 +771,13 @@ def estimate_plate_bias_offsets(
   forced_photometry_table,
   reference_plate_name="p1",
 ):
+  """Jointly fit additive plate bias offsets to valid R_alpha measurements.
+
+  The linear design includes per-star constant, cos(4*alpha) and sin(4*alpha)
+  terms plus one bias parameter per non-reference plate; the reference plate
+  bias is fixed at zero. Returns a per-plate bias table, or zero biases when
+  fewer than `MIN_ROWS_FOR_PLATE_BIAS_FIT` valid rows are available.
+  """
   if len(forced_photometry_table) == 0:
     return pd.DataFrame()
 
@@ -712,7 +788,7 @@ def estimate_plate_bias_offsets(
     & (forced_photometry_table["sigma_R_alpha"] > 0)
   ].copy()
 
-  if len(valid) < 8:
+  if len(valid) < MIN_ROWS_FOR_PLATE_BIAS_FIT:
     return (
       pd.DataFrame(
         {
@@ -789,6 +865,12 @@ def apply_plate_bias_correction(
   forced_photometry_table,
   reference_plate_name="p1",
 ):
+  """Subtract fitted plate bias offsets from valid R_alpha values.
+
+  Preserves the uncorrected R_alpha as `R_alpha_raw`, records `plate_bias_b`,
+  and returns `(corrected_table, bias_table)`. Leaves R_alpha unchanged for
+  invalid rows.
+  """
   if len(forced_photometry_table) == 0:
     return forced_photometry_table.copy(), pd.DataFrame()
 
@@ -822,6 +904,15 @@ def measure_forced_pair_photometry(
   photometry_config,
   component_positions=None,
 ):
+  """Measure forced E/O photometry at a predicted midpoint and beam offset.
+
+  The predicted E/O positions are midpoint -/+ half of (beam_dx, beam_dy),
+  then refined locally. Optional `component_positions` (N x 2 array of x, y)
+  checks nearest detected components against `max_component_match_distance`.
+  R_alpha is invalidated if centroid locking, beam SNR, or component matching
+  fails. Returns a single-row dict of positions, quality flags, fluxes and
+  R/sigma-R values.
+  """
   predicted_e_x = float(midpoint_x - 0.5 * beam_dx)
   predicted_e_y = float(midpoint_y - 0.5 * beam_dy)
   predicted_o_x = float(midpoint_x + 0.5 * beam_dx)
@@ -876,7 +967,11 @@ def measure_forced_pair_photometry(
     nearest_component_distance_e = float(np.min(distances_e))
     nearest_component_distance_o = float(np.min(distances_o))
     max_match_distance = float(
-      getattr(photometry_config, "max_component_match_distance", 4.0)
+      getattr(
+        photometry_config,
+        "max_component_match_distance",
+        DEFAULT_MAX_COMPONENT_MATCH_DISTANCE_PX,
+      )
     )
     component_match_valid = bool(
       (nearest_component_distance_e <= max_match_distance)
@@ -894,7 +989,9 @@ def measure_forced_pair_photometry(
   if np.isfinite(r_values["sigma_O"]) and r_values["sigma_O"] > 0:
     snr_o = float(r_values["I_O"] / r_values["sigma_O"])
 
-  snr_threshold = float(getattr(photometry_config, "min_beam_snr", 3.0))
+  snr_threshold = float(
+    getattr(photometry_config, "min_beam_snr", DEFAULT_MIN_BEAM_SNR)
+  )
   snr_valid = np.isfinite(snr_e) and np.isfinite(snr_o)
   snr_valid = bool(snr_valid and (snr_e >= snr_threshold) and (snr_o >= snr_threshold))
 
@@ -958,6 +1055,13 @@ def build_forced_photometry_table(
   exposure_mode="long",
   reference_plate_name="p1",
 ):
+  """Measure forced photometry for all reference stars on every plate.
+
+  Predicts each plate's target positions from the reference catalog plus
+  registration translation and median pair beam offsets, then refines and
+  measures both beams. Returns `(forced_table, translation_table,
+  beam_offset_table)`.
+  """
   if len(reference_star_catalog) == 0:
     return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 
@@ -1043,6 +1147,10 @@ def build_forced_photometry_table(
 
 
 def build_common_star_table(forced_photometry_table):
+  """Keep valid-R measurements for stars valid on all four plates.
+
+  Returns rows sorted by star_id and theta_deg.
+  """
   if len(forced_photometry_table) == 0:
     return forced_photometry_table.copy()
 
@@ -1063,6 +1171,7 @@ def build_common_star_table(forced_photometry_table):
 
 
 def build_common_r_wide_table(common_star_table):
+  """Pivot common-star R_alpha and sigma_R_alpha into wide angle columns."""
   if len(common_star_table) == 0:
     return pd.DataFrame()
 

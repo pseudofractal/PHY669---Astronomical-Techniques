@@ -1,8 +1,26 @@
+"""Automatic E/O component pairing and R(alpha) uncertainty estimates."""
+
 import numpy as np
 import pandas as pd
 
+# Squared pixel radius defining the local offset neighborhood.
+OFFSET_NEIGHBORHOOD_RADIUS_SQ_PX = 16.0
+# Pair-scoring weights for offset error, |dy error|, and width-ratio excess.
+OFFSET_ERROR_SCORE_WEIGHT = 6.0
+DY_ERROR_SCORE_WEIGHT = 2.0
+WIDTH_RATIO_SCORE_WEIGHT = 4.0
+# Accepted offset error is the larger of this pixel floor and a fraction of
+# the dominant offset magnitude.
+MIN_MAX_OFFSET_ERROR_PX = 3.0
+MAX_OFFSET_ERROR_FRACTION = 0.2
+
 
 def score_pair_geometry(source_a, source_b):
+  """Compute dx, dy (pixels), separation, angle (deg) and FWHM ratio for a pair.
+
+  The angle is the image-coordinate direction from `source_a` to `source_b`.
+  `width_ratio` is infinity if either mean FWHM is non-positive.
+  """
   dx = float(source_b["xcentroid"] - source_a["xcentroid"])
   dy = float(source_b["ycentroid"] - source_a["ycentroid"])
   separation = float(np.sqrt(dx * dx + dy * dy))
@@ -27,6 +45,7 @@ def score_pair_geometry(source_a, source_b):
 
 
 def is_valid_pair_candidate(source_a, source_b, pairing_config):
+  """Return True if the two sources satisfy the geometric pairing limits."""
   if not np.isfinite(source_a["fwhm_mean"]) or not np.isfinite(source_b["fwhm_mean"]):
     return False
 
@@ -51,6 +70,7 @@ def is_valid_pair_candidate(source_a, source_b, pairing_config):
 
 
 def assign_e_o_labels(source_a, source_b):
+  """Assign the left (smaller xcentroid) source as E and the right one as O."""
   if float(source_a["xcentroid"]) <= float(source_b["xcentroid"]):
     e_source = source_a
     o_source = source_b
@@ -62,6 +82,10 @@ def assign_e_o_labels(source_a, source_b):
 
 
 def build_candidate_pair_table(source_table, pairing_config):
+  """Build deduplicated E/O candidate pairs meeting the pairing geometry.
+
+  Returns an empty DataFrame when no source pairs pass the configuration.
+  """
   if len(source_table) == 0:
     return pd.DataFrame()
 
@@ -115,6 +139,13 @@ def build_candidate_pair_table(source_table, pairing_config):
 
 
 def estimate_dominant_offset(candidate_table):
+  """Estimate the typical (dx, dy) pair offset via a local-density mode.
+
+  Each candidate is scored by how many candidate offsets lie within
+  `sqrt(OFFSET_NEIGHBORHOOD_RADIUS_SQ_PX)` pixels; ties favor lower local
+  variance. Returns median offset {"dx", "dy"} of the winning neighborhood,
+  or None if the table is empty.
+  """
   if len(candidate_table) == 0:
     return None
 
@@ -130,7 +161,7 @@ def estimate_dominant_offset(candidate_table):
     dy0 = dy_values[i]
 
     distance2 = (dx_values - dx0) ** 2 + (dy_values - dy0) ** 2
-    neighborhood_mask = distance2 <= 16.0
+    neighborhood_mask = distance2 <= OFFSET_NEIGHBORHOOD_RADIUS_SQ_PX
 
     count = int(np.sum(neighborhood_mask))
 
@@ -158,7 +189,7 @@ def estimate_dominant_offset(candidate_table):
   dy0 = dy_values[best_index]
 
   distance2 = (dx_values - dx0) ** 2 + (dy_values - dy0) ** 2
-  neighborhood_mask = distance2 <= 16.0
+  neighborhood_mask = distance2 <= OFFSET_NEIGHBORHOOD_RADIUS_SQ_PX
 
   dominant_dx = float(np.median(dx_values[neighborhood_mask]))
   dominant_dy = float(np.median(dy_values[neighborhood_mask]))
@@ -170,6 +201,7 @@ def estimate_dominant_offset(candidate_table):
 
 
 def add_offset_based_scores(candidate_table, dominant_offset):
+  """Add `offset_error` (pixels) and weighted `pair_score` columns."""
   if len(candidate_table) == 0:
     return candidate_table.copy()
 
@@ -180,15 +212,16 @@ def add_offset_based_scores(candidate_table, dominant_offset):
 
   result["offset_error"] = np.sqrt(dx_error**2 + dy_error**2)
   result["pair_score"] = (
-    6.0 * result["offset_error"]
-    + 2.0 * np.abs(dy_error)
-    + 4.0 * (result["width_ratio"] - 1.0)
+    OFFSET_ERROR_SCORE_WEIGHT * result["offset_error"]
+    + DY_ERROR_SCORE_WEIGHT * np.abs(dy_error)
+    + WIDTH_RATIO_SCORE_WEIGHT * (result["width_ratio"] - 1.0)
   )
 
   return result
 
 
 def build_pair_row_from_ids(indexed, source_id_e, source_id_o, pair_score):
+  """Build a full pair output row from source rows indexed by source_id."""
   e_source = indexed.loc[source_id_e]
   o_source = indexed.loc[source_id_o]
   geometry = score_pair_geometry(e_source, o_source)
@@ -226,6 +259,10 @@ def build_pair_row_from_ids(indexed, source_id_e, source_id_o, pair_score):
 
 
 def select_non_overlapping_pairs(candidate_table, indexed):
+  """Greedily select the lowest-scoring disjoint source pairs.
+
+  Selected pairs receive 1-based `pair_id` values in selection order.
+  """
   if len(candidate_table) == 0:
     return pd.DataFrame()
 
@@ -265,6 +302,7 @@ def select_non_overlapping_pairs(candidate_table, indexed):
 
 
 def add_pair_quality_columns(pair_table):
+  """Add plate-median residuals and E/O flux ratio diagnostics to pairs."""
   if len(pair_table) == 0:
     result = pair_table.copy()
     result["plate_median_dx"] = pd.Series(dtype=float)
@@ -304,6 +342,11 @@ def add_pair_quality_columns(pair_table):
 
 
 def add_r_and_sigma_r(pair_table):
+  """Add beam fluxes, R_alpha and propagated sigma_R_alpha columns.
+
+  Beam variances use a Poisson-like model `sigma^2 = I + 2 * I_B`, where
+  `I_B_E`/`I_B_O` are background counts inside each aperture.
+  """
   result = pair_table.copy()
 
   if len(result) == 0:
@@ -347,6 +390,12 @@ def add_r_and_sigma_r(pair_table):
 
 
 def find_oe_pairs(source_table, pairing_config):
+  """Find non-overlapping E/O pairs on a plate and add photometry diagnostics.
+
+  Combines candidate geometry checks, dominant-offset filtering, greedy
+  selection, and R(alpha) columns. Returns an empty DataFrame if no pairs
+  survive.
+  """
   if len(source_table) == 0:
     return pd.DataFrame()
 
@@ -363,7 +412,9 @@ def find_oe_pairs(source_table, pairing_config):
   scored_candidates = add_offset_based_scores(candidate_table, dominant_offset)
 
   max_offset_error = max(
-    3.0, 0.2 * float(np.sqrt(dominant_offset["dx"] ** 2 + dominant_offset["dy"] ** 2))
+    MIN_MAX_OFFSET_ERROR_PX,
+    MAX_OFFSET_ERROR_FRACTION
+    * float(np.sqrt(dominant_offset["dx"] ** 2 + dominant_offset["dy"] ** 2)),
   )
   scored_candidates = scored_candidates[
     scored_candidates["offset_error"] <= max_offset_error

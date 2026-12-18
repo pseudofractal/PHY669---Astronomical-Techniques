@@ -1,3 +1,5 @@
+"""Interactive Dash labeler for manual E/O component positions."""
+
 from argparse import ArgumentParser
 from datetime import datetime
 from pathlib import Path
@@ -19,12 +21,14 @@ from polarimetry_pipeline.config import (
   PhotometryConfig,
   PlotConfig,
 )
-from polarimetry_pipeline.forced_photometry import compute_r_and_sigma_r
+from polarimetry_pipeline.forced_photometry import (
+  PLATE_THETA_DEGREES,
+  compute_r_and_sigma_r,
+)
 from polarimetry_pipeline.pipeline import run_pipeline
 from polarimetry_pipeline.sources import measure_source_photometry
 
 
-PLATE_THETA = {"p1": 0.0, "p2": 22.5, "p3": 45.0, "p4": 67.5}
 CSV_COLUMNS = [
   "exposure_mode",
   "star_id",
@@ -40,10 +44,12 @@ CSV_COLUMNS = [
 
 
 def empty_labels():
+  """Return an empty label table with the canonical CSV columns."""
   return pd.DataFrame(columns=CSV_COLUMNS)
 
 
 def load_labels(path: Path):
+  """Load a label CSV, adding missing schema columns and defaulting exposure."""
   if not path.exists():
     return empty_labels()
   table = pd.read_csv(path)
@@ -60,6 +66,7 @@ def load_labels(path: Path):
 
 
 def ensure_label_columns(table):
+  """Coerce a label table to the canonical CSV columns and numeric dtypes."""
   out = table.copy()
   for column in CSV_COLUMNS:
     if column not in out.columns:
@@ -83,6 +90,11 @@ def ensure_label_columns(table):
 
 
 def refine_centroid(image, x, y, half_size=4):
+  """Refine (x, y) to the positive-weight centroid in a local cutout.
+
+  Returns the original coordinates when the cutout is empty or has no
+  positive background-subtracted weight.
+  """
   x0 = max(0, int(round(x)) - half_size)
   x1 = min(image.shape[1], int(round(x)) + half_size + 1)
   y0 = max(0, int(round(y)) - half_size)
@@ -105,6 +117,7 @@ def refine_centroid(image, x, y, half_size=4):
 
 
 def upsert_label(labels, exposure_mode, star_id, plate_name, component, x, y):
+  """Insert or update one component's pixel coordinates and return sorted labels."""
   table = labels.copy()
   mask = (
     (table["exposure_mode"].astype(str) == str(exposure_mode))
@@ -117,7 +130,7 @@ def upsert_label(labels, exposure_mode, star_id, plate_name, component, x, y):
       "exposure_mode": str(exposure_mode),
       "star_id": int(star_id),
       "plate_name": plate_name,
-      "alpha_deg": PLATE_THETA[plate_name],
+      "alpha_deg": PLATE_THETA_DEGREES[plate_name],
       "E_source_id": np.nan,
       "O_source_id": np.nan,
       "E_x": np.nan,
@@ -143,6 +156,7 @@ def upsert_label(labels, exposure_mode, star_id, plate_name, component, x, y):
 
 
 def compute_pair_flux_metrics(image, e_x, e_y, o_x, o_y, photometry_config):
+  """Measure E/O apertures and return I_E, I_O, R_alpha and sigma_R_alpha."""
   e_meas = measure_source_photometry(image, float(e_x), float(e_y), photometry_config)
   o_meas = measure_source_photometry(image, float(o_x), float(o_y), photometry_config)
   rvals = compute_r_and_sigma_r(
@@ -162,6 +176,7 @@ def compute_pair_flux_metrics(image, e_x, e_y, o_x, o_y, photometry_config):
 
 
 def make_figure(image, plate_name, labels, zscale_contrast):
+  """Build the Plotly image figure with E/O markers and pair segments."""
   zinterval = ZScaleInterval(contrast=float(zscale_contrast))
   vmin, vmax = zinterval.get_limits(image)
   vmin = float(vmin)
@@ -238,6 +253,7 @@ def make_figure(image, plate_name, labels, zscale_contrast):
 
 
 def main():
+  """Run the Dash E/O labeler server and save labels on demand."""
   parser = ArgumentParser(description="Full-image manual E/O labeler with zoom/pan")
   parser.add_argument("--output-csv", type=Path, default=None)
   parser.add_argument(
@@ -294,7 +310,7 @@ def main():
     if len(images) < 4:
       raise ValueError("Missing one or more short-exposure frames")
 
-  plate_options = sorted(images.keys(), key=lambda p: PLATE_THETA[p])
+  plate_options = sorted(images.keys(), key=lambda p: PLATE_THETA_DEGREES[p])
 
   labels0 = empty_labels()
   backup_path = None

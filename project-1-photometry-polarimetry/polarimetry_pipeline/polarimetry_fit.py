@@ -5,18 +5,32 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import curve_fit
 
+MIN_FIT_POINTS_WITH_OFFSET = 4
+MIN_FIT_POINTS_NO_OFFSET = 3
+MAX_FIT_EVALUATIONS = 10000
+POLARIZATION_BOUNDS_WITH_OFFSET = ([0.0, 0.0, -2.0], [2.0, 180.0, 2.0])
+POLARIZATION_BOUNDS_NO_OFFSET = ([0.0, 0.0], [2.0, 180.0])
+MAX_HWP_ANGLE_DEG = 67.5
+FIT_CURVE_GRID_POINTS = 400
+
 
 def r_model_from_p_theta(alpha_deg, p, theta_deg):
+  """Model R(alpha) = P * cos(2*theta - 4*alpha) with angles in degrees."""
   alpha_rad = np.deg2rad(alpha_deg)
   theta_rad = np.deg2rad(theta_deg)
   return p * np.cos(2.0 * theta_rad - 4.0 * alpha_rad)
 
 
 def r_model_from_p_theta_with_offset(alpha_deg, p, theta_deg, c):
+  """Model R(alpha) with an additive constant offset `c`."""
   return r_model_from_p_theta(alpha_deg, p, theta_deg) + c
 
 
 def estimate_initial_p_theta(alpha_deg, r_values):
+  """Estimate initial (P, theta_deg) using linear q/u harmonic projection.
+
+  Returns `(p0, theta0_deg)` with `theta0_deg` wrapped into [0, 180).
+  """
   alpha_rad = np.deg2rad(alpha_deg)
 
   design_matrix = np.column_stack(
@@ -40,6 +54,10 @@ def estimate_initial_p_theta(alpha_deg, r_values):
 
 
 def estimate_initial_p_theta_with_offset(alpha_deg, r_values):
+  """Estimate initial (P, theta_deg, c) including a constant offset.
+
+  Returns `(p0, theta0_deg, c0)` with `theta0_deg` wrapped into [0, 180).
+  """
   alpha_rad = np.deg2rad(alpha_deg)
 
   design_matrix = np.column_stack(
@@ -65,6 +83,15 @@ def estimate_initial_p_theta_with_offset(alpha_deg, r_values):
 
 
 def fit_p_theta_from_r(alpha_deg, r_values, sigma_r_values, fit_with_offset=True):
+  """Fit P and theta (optionally with constant offset) to R(alpha) data.
+
+  Angles `alpha_deg` and `theta_deg` are in degrees; `sigma_r_values` are 1-sigma
+  uncertainties and rows with non-finite values or non-positive sigma are
+  dropped. Requires at least 3 points (2 parameters) or 4 points (3
+  parameters with offset). Returns a dict of best-fit parameters,
+  uncertainties, chi2/dof, or None if there are too few points or the fit
+  fails to converge.
+  """
   alpha_deg = np.asarray(alpha_deg, dtype=float)
   r_values = np.asarray(r_values, dtype=float)
   sigma_r_values = np.asarray(sigma_r_values, dtype=float)
@@ -80,7 +107,9 @@ def fit_p_theta_from_r(alpha_deg, r_values, sigma_r_values, fit_with_offset=True
   r_values = r_values[valid_mask]
   sigma_r_values = sigma_r_values[valid_mask]
 
-  min_points = 4 if fit_with_offset else 3
+  min_points = (
+    MIN_FIT_POINTS_WITH_OFFSET if fit_with_offset else MIN_FIT_POINTS_NO_OFFSET
+  )
   if len(alpha_deg) < min_points:
     return None
 
@@ -99,8 +128,8 @@ def fit_p_theta_from_r(alpha_deg, r_values, sigma_r_values, fit_with_offset=True
         p0=[max(p0, 1e-6), theta0_deg, c0],
         sigma=sigma_r_values,
         absolute_sigma=True,
-        bounds=([0.0, 0.0, -2.0], [2.0, 180.0, 2.0]),
-        maxfev=10000,
+        bounds=POLARIZATION_BOUNDS_WITH_OFFSET,
+        maxfev=MAX_FIT_EVALUATIONS,
       )
     else:
       parameters, covariance_matrix = curve_fit(
@@ -110,8 +139,8 @@ def fit_p_theta_from_r(alpha_deg, r_values, sigma_r_values, fit_with_offset=True
         p0=[max(p0, 1e-6), theta0_deg],
         sigma=sigma_r_values,
         absolute_sigma=True,
-        bounds=([0.0, 0.0], [2.0, 180.0]),
-        maxfev=10000,
+        bounds=POLARIZATION_BOUNDS_NO_OFFSET,
+        maxfev=MAX_FIT_EVALUATIONS,
       )
   except RuntimeError:
     return None
@@ -176,6 +205,7 @@ def fit_p_theta_from_r(alpha_deg, r_values, sigma_r_values, fit_with_offset=True
 
 
 def fit_star_polarization(star_table):
+  """Fit the polarization model with offset for one star's measurements."""
   fit_result = fit_p_theta_from_r(
     star_table["theta_deg"].to_numpy(),
     star_table["R_alpha"].to_numpy(),
@@ -195,12 +225,13 @@ def fit_star_polarization(star_table):
 
 
 def build_polarization_fit_table(common_star_table):
+  """Fit every star present in `common_star_table`; returns empty if none fit."""
   if len(common_star_table) == 0:
     return pd.DataFrame()
 
   fit_rows = []
 
-  for star_id, star_group in common_star_table.groupby("star_id"):
+  for _, star_group in common_star_table.groupby("star_id"):
     ordered_group = star_group.sort_values("theta_deg").reset_index(drop=True)
     fit_row = fit_star_polarization(ordered_group)
     if fit_row is not None:
@@ -214,13 +245,14 @@ def build_polarization_fit_table(common_star_table):
 
 
 def save_star_polarization_fit_plot(star_table, fit_row, output_path: Path):
+  """Plot R(alpha) measurements with error bars and the fitted model curve."""
   output_path.parent.mkdir(parents=True, exist_ok=True)
 
   alpha_data = star_table["theta_deg"].to_numpy(dtype=float)
   r_data = star_table["R_alpha"].to_numpy(dtype=float)
   sigma_data = star_table["sigma_R_alpha"].to_numpy(dtype=float)
 
-  alpha_grid = np.linspace(0.0, 67.5, 400)
+  alpha_grid = np.linspace(0.0, MAX_HWP_ANGLE_DEG, FIT_CURVE_GRID_POINTS)
   if bool(fit_row.get("fit_with_offset", False)):
     r_fit_grid = r_model_from_p_theta_with_offset(
       alpha_grid,
@@ -254,6 +286,7 @@ def save_all_polarization_fit_plots(
   visualization_directory: Path,
   filename_prefix: str = "",
 ):
+  """Save one R(alpha) fit plot per star present in both input tables."""
   if len(common_star_table) == 0 or len(fit_table) == 0:
     return
 

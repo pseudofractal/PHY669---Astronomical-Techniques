@@ -45,6 +45,19 @@ def run_pipeline(
   apply_plate_bias=False,
   exposure_mode="long",
 ):
+  """Run the full polarimetry pipeline and write tables/plots.
+
+  `exposure_mode` selects "long" stacked frames or single "short" exposures.
+  Bias frames and science frames are read from `path_config.directory` paths;
+  if `manual_labels_path` supplies E/O labels they override automatic source
+  pairing for forced photometry. `apply_plate_bias` subtracts fitted plate
+  offsets from R_alpha when True.
+
+  Returns a dict containing calibration products, stacked images, per-plate
+  source/pair products, and the forced-photometry, common-star, and fit tables.
+  Raises ValueError when no FITS inputs are found, the exposure mode is
+  unsupported, or a requested short-exposure image is missing.
+  """
   exposure_mode = str(exposure_mode).lower()
   if exposure_mode not in {"long", "short"}:
     raise ValueError(f"Unsupported exposure_mode: {exposure_mode}")

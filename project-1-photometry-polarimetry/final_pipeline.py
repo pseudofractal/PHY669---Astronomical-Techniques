@@ -16,14 +16,35 @@ from polarimetry_pipeline.config import (
 from polarimetry_pipeline.pipeline import run_pipeline
 from polarimetry_pipeline.visualization import make_image_normalization
 
+# Quality-classification limits for reduced chi-square and null-test sigmas.
+GOOD_MAX_REDUCED_CHI2 = 50.0
+GOOD_MAX_NULL_SIGMA = 20.0
+CAUTION_MAX_REDUCED_CHI2 = 500.0
+CAUTION_MAX_NULL_SIGMA = 60.0
+
+# Polarization half-wave plate angles (degrees) present in a complete star set.
+HWP_ANGLES_DEG = (0.0, 22.5, 45.0, 67.5)
+# Vector length in pixels per unit polarization fraction P for the p1 overlay.
+VECTOR_SCALE_PX_PER_UNIT_P = 120.0
+RECIPROCAL_DENOMINATOR_TOL = 1e-9
+LOG_CHI2_FLOOR = 1e-9
+
 
 def build_diagnostics(
   forced_table: pd.DataFrame, fit_table: pd.DataFrame
 ) -> pd.DataFrame:
+  """Build per-star diagnostics from forced photometry and polarization fits.
+
+  Requires R_alpha and sigma_R_alpha at all four half-wave plate angles
+  `HWP_ANGLES_DEG` in `forced_table`; stars missing an angle are skipped.
+  Null q/u terms combine opposite plate angles, and reciprocal mismatch
+  measures consistency of rho(22.5 deg) and rho(67.5 deg) in log space.
+  Returns a table sorted by quality_score (lower is better).
+  """
   rows = []
   for star_id, group in forced_table.groupby("star_id"):
     by_angle = group.set_index("theta_deg")
-    required = [0.0, 22.5, 45.0, 67.5]
+    required = HWP_ANGLES_DEG
     if not all(angle in by_angle.index for angle in required):
       continue
 
@@ -43,8 +64,16 @@ def build_diagnostics(
     null_q_sigma = abs(null_q) / sigma_q if sigma_q > 0 else np.nan
     null_u_sigma = abs(null_u) / sigma_u if sigma_u > 0 else np.nan
 
-    rho22 = (1.0 + r22) / (1.0 - r22) if abs(1.0 - r22) > 1e-9 else np.nan
-    rho67 = (1.0 + r67) / (1.0 - r67) if abs(1.0 - r67) > 1e-9 else np.nan
+    rho22 = (
+      (1.0 + r22) / (1.0 - r22)
+      if abs(1.0 - r22) > RECIPROCAL_DENOMINATOR_TOL
+      else np.nan
+    )
+    rho67 = (
+      (1.0 + r67) / (1.0 - r67)
+      if abs(1.0 - r67) > RECIPROCAL_DENOMINATOR_TOL
+      else np.nan
+    )
     reciprocal_mismatch = np.nan
     if np.isfinite(rho22) and np.isfinite(rho67) and rho22 > 0 and rho67 > 0:
       reciprocal_mismatch = abs(np.log(rho22 * rho67))
@@ -94,20 +123,30 @@ def build_diagnostics(
   diagnostics["quality_score"] = (
     diagnostics["null_q_sigma"].fillna(np.inf)
     + diagnostics["null_u_sigma"].fillna(np.inf)
-    + np.log10(diagnostics["reduced_chi2"].clip(lower=1e-9).fillna(np.inf))
+    + np.log10(diagnostics["reduced_chi2"].clip(lower=LOG_CHI2_FLOOR).fillna(np.inf))
   )
   diagnostics = diagnostics.sort_values("quality_score").reset_index(drop=True)
   return diagnostics
 
 
 def add_quality_flags(table: pd.DataFrame) -> pd.DataFrame:
+  """Add quality_flag and quality_note columns from chi2 and null-test values."""
+
   def classify(row):
     chi2 = float(row.get("reduced_chi2", np.inf))
-    nq = float(row.get("null_q_sigma", np.inf))
-    nu = float(row.get("null_u_sigma", np.inf))
-    if chi2 < 50 and nq < 20 and nu < 20:
+    null_q_sigma = float(row.get("null_q_sigma", np.inf))
+    null_u_sigma = float(row.get("null_u_sigma", np.inf))
+    if (
+      chi2 < GOOD_MAX_REDUCED_CHI2
+      and null_q_sigma < GOOD_MAX_NULL_SIGMA
+      and null_u_sigma < GOOD_MAX_NULL_SIGMA
+    ):
       return "good"
-    if chi2 < 500 and nq < 60 and nu < 60:
+    if (
+      chi2 < CAUTION_MAX_REDUCED_CHI2
+      and null_q_sigma < CAUTION_MAX_NULL_SIGMA
+      and null_u_sigma < CAUTION_MAX_NULL_SIGMA
+    ):
       return "caution"
     return "poor"
 
@@ -126,6 +165,7 @@ def add_quality_flags(table: pd.DataFrame) -> pd.DataFrame:
 def add_p1_positions(
   final_table: pd.DataFrame, forced_table: pd.DataFrame
 ) -> pd.DataFrame:
+  """Add mean p1 E/O midpoint pixel positions (x, y) to `final_table`."""
   p1 = forced_table[forced_table["plate_name"] == "p1"].copy()
   p1["x"] = 0.5 * (p1["E_centroid_x"] + p1["O_centroid_x"])
   p1["y"] = 0.5 * (p1["E_centroid_y"] + p1["O_centroid_y"])
@@ -135,6 +175,7 @@ def add_p1_positions(
 def save_vector_overlay_p1(
   final_xy: pd.DataFrame, p1_image: np.ndarray, output_path: Path
 ):
+  """Draw P-scaled polarization vectors on the p1 image and save the figure."""
   output_path.parent.mkdir(parents=True, exist_ok=True)
   fig, ax = plt.subplots(figsize=(9, 9))
   ax.imshow(
@@ -142,15 +183,14 @@ def save_vector_overlay_p1(
   )
 
   color_map = {"good": "lime", "caution": "gold", "poor": "red"}
-  scale = 120.0
   for _, row in final_xy.iterrows():
     if not np.isfinite(row.get("x", np.nan)) or not np.isfinite(row.get("y", np.nan)):
       continue
     p = float(row["P"])
     theta = np.deg2rad(float(row["theta_deg"]))
-    length = scale * p
-    dx = 0.5 * length * np.cos(theta)
-    dy = 0.5 * length * np.sin(theta)
+    length_px = VECTOR_SCALE_PX_PER_UNIT_P * p
+    dx = 0.5 * length_px * np.cos(theta)
+    dy = 0.5 * length_px * np.sin(theta)
     x0 = float(row["x"])
     y0 = float(row["y"])
     color = color_map.get(str(row.get("quality_flag", "")), "cyan")
@@ -167,6 +207,7 @@ def save_vector_overlay_p1(
 
 
 def main():
+  """Run the end-to-end manual-label pipeline and write final products."""
   parser = ArgumentParser(
     description="Final end-to-end manual-label polarimetry pipeline"
   )

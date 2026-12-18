@@ -1,14 +1,23 @@
+"""Summary tables and per-plate output writers."""
+
 from pathlib import Path
 
 import pandas as pd
 
 
 def save_table(dataframe: pd.DataFrame, output_path: Path):
+  """Write `dataframe` to CSV at `output_path`, creating parent directories."""
   output_path.parent.mkdir(parents=True, exist_ok=True)
   dataframe.to_csv(output_path, index=False)
 
 
 def summarize_plate_results(plate_name, source_table, pair_table, background):
+  """Return a one-row DataFrame with counts and background stats for a plate.
+
+  `background` is the dict from source characterization with mean, median and
+  std counts. Negative net-flux source and pair counts are included when the
+  corresponding columns are present.
+  """
   if len(source_table) > 0 and "net_flux" in source_table.columns:
     n_negative_source_flux = int((source_table["net_flux"] < 0).sum())
   else:
@@ -40,6 +49,7 @@ def summarize_plate_results(plate_name, source_table, pair_table, background):
 
 
 def get_negative_flux_pairs(pair_table):
+  """Return pair rows with negative E_flux or O_flux (preferred columns only)."""
   if len(pair_table) == 0:
     return pair_table.copy()
 
@@ -74,6 +84,7 @@ def get_negative_flux_pairs(pair_table):
 
 
 def build_all_plate_summaries(plate_source_products, plate_pair_products):
+  """Concatenate `summarize_plate_results` for all sorted plates."""
   summary_tables = []
 
   for plate_name in sorted(plate_source_products.keys()):
@@ -115,6 +126,7 @@ def save_plate_products(
   plate_pair_products,
   suffix="",
 ):
+  """Write all per-plate, calibration, and summary CSVs with optional suffix."""
   save_table(science_manifest, table_directory / f"science_manifest{suffix}.csv")
 
   for plate_name in sorted(stacked_products.keys()):

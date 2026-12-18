@@ -1,10 +1,26 @@
+"""Long-exposure registration, alias unwrapping, and stacking."""
+
 import numpy as np
 import pandas as pd
 from scipy.ndimage import shift
 from skimage.registration import phase_cross_correlation
 
+DEFAULT_BEAM_WINDOW_FRACTION = 0.48
+DEFAULT_USE_BEAMWISE_CONSENSUS = True
+DEFAULT_SHIFT_GAIN = 1.0
+DEFAULT_ALIAS_UNWRAP_ENABLED = True
+DEFAULT_ALIAS_DX_PX = 30.3
+DEFAULT_ALIAS_DY_PX = 5.6
+DEFAULT_ALIAS_KMAX = 6
+MIN_BEAM_WINDOW_WIDTH_PX = 8
+
 
 def _compute_phase_shift(reference_image, moving_image, upsample_factor):
+  """Measure the (y, x) pixel shift between reference and moving images.
+
+  Returns a dict with `shift_y`, `shift_x`, subpixel registration `error`
+  and `diffphase` from phase cross-correlation.
+  """
   measured_shift, error, diffphase = phase_cross_correlation(
     reference_image,
     moving_image,
@@ -19,9 +35,13 @@ def _compute_phase_shift(reference_image, moving_image, upsample_factor):
 
 
 def _beam_window(image, side, fraction):
+  """Return the left or right beam strip of `image` spanning `fraction` width.
+
+  Window width is clamped to at least 8 pixels and at most the image width.
+  """
   width = image.shape[1]
   window_width = int(round(width * float(fraction)))
-  window_width = max(8, min(window_width, width))
+  window_width = max(MIN_BEAM_WINDOW_WIDTH_PX, min(window_width, width))
 
   if side == "left":
     return image[:, :window_width]
@@ -33,33 +53,54 @@ def _beam_window(image, side, fraction):
 
 
 def _resolve_alignment_settings(alignment_config_or_upsample):
+  """Normalize an AlignmentConfig-like object or int upsample factor to a dict."""
   if hasattr(alignment_config_or_upsample, "upsample_factor"):
     return {
       "upsample_factor": int(alignment_config_or_upsample.upsample_factor),
       "beam_window_fraction": float(
-        getattr(alignment_config_or_upsample, "beam_window_fraction", 0.48)
+        getattr(
+          alignment_config_or_upsample,
+          "beam_window_fraction",
+          DEFAULT_BEAM_WINDOW_FRACTION,
+        )
       ),
       "use_beamwise_consensus": bool(
-        getattr(alignment_config_or_upsample, "use_beamwise_consensus", True)
+        getattr(
+          alignment_config_or_upsample,
+          "use_beamwise_consensus",
+          DEFAULT_USE_BEAMWISE_CONSENSUS,
+        )
       ),
-      "shift_gain": float(getattr(alignment_config_or_upsample, "shift_gain", 1.0)),
+      "shift_gain": float(
+        getattr(alignment_config_or_upsample, "shift_gain", DEFAULT_SHIFT_GAIN)
+      ),
       "alias_unwrap_enabled": bool(
-        getattr(alignment_config_or_upsample, "alias_unwrap_enabled", True)
+        getattr(
+          alignment_config_or_upsample,
+          "alias_unwrap_enabled",
+          DEFAULT_ALIAS_UNWRAP_ENABLED,
+        )
       ),
-      "alias_dx": float(getattr(alignment_config_or_upsample, "alias_dx", 30.3)),
-      "alias_dy": float(getattr(alignment_config_or_upsample, "alias_dy", 5.6)),
-      "alias_kmax": int(getattr(alignment_config_or_upsample, "alias_kmax", 6)),
+      "alias_dx": float(
+        getattr(alignment_config_or_upsample, "alias_dx", DEFAULT_ALIAS_DX_PX)
+      ),
+      "alias_dy": float(
+        getattr(alignment_config_or_upsample, "alias_dy", DEFAULT_ALIAS_DY_PX)
+      ),
+      "alias_kmax": int(
+        getattr(alignment_config_or_upsample, "alias_kmax", DEFAULT_ALIAS_KMAX)
+      ),
     }
 
   return {
     "upsample_factor": int(alignment_config_or_upsample),
-    "beam_window_fraction": 0.48,
-    "use_beamwise_consensus": True,
-    "shift_gain": 1.0,
-    "alias_unwrap_enabled": True,
-    "alias_dx": 30.3,
-    "alias_dy": 5.6,
-    "alias_kmax": 6,
+    "beam_window_fraction": DEFAULT_BEAM_WINDOW_FRACTION,
+    "use_beamwise_consensus": DEFAULT_USE_BEAMWISE_CONSENSUS,
+    "shift_gain": DEFAULT_SHIFT_GAIN,
+    "alias_unwrap_enabled": DEFAULT_ALIAS_UNWRAP_ENABLED,
+    "alias_dx": DEFAULT_ALIAS_DX_PX,
+    "alias_dy": DEFAULT_ALIAS_DY_PX,
+    "alias_kmax": DEFAULT_ALIAS_KMAX,
   }
 
 
@@ -72,6 +113,12 @@ def _unwrap_alias_shift(
   alias_dy,
   alias_kmax,
 ):
+  """Choose the alias order k that brings a shift closest to `expected_shift`.
+
+  Candidate shifts are (shift_y - k*alias_dy, shift_x - k*alias_dx) for
+  integer k in [-alias_kmax, alias_kmax]. Returns `(shift_y, shift_x, k)`;
+  when unwrapping is disabled the input shift is returned with k=0.
+  """
   if not alias_unwrap_enabled:
     return float(shift_y), float(shift_x), 0
 
@@ -99,14 +146,21 @@ def align_image_to_reference(
   moving_image,
   upsample_factor,
   expected_shift=(0.0, 0.0),
-  beam_window_fraction=0.48,
-  use_beamwise_consensus=True,
-  shift_gain=1.0,
-  alias_unwrap_enabled=True,
-  alias_dx=30.3,
-  alias_dy=5.6,
-  alias_kmax=6,
+  beam_window_fraction=DEFAULT_BEAM_WINDOW_FRACTION,
+  use_beamwise_consensus=DEFAULT_USE_BEAMWISE_CONSENSUS,
+  shift_gain=DEFAULT_SHIFT_GAIN,
+  alias_unwrap_enabled=DEFAULT_ALIAS_UNWRAP_ENABLED,
+  alias_dx=DEFAULT_ALIAS_DX_PX,
+  alias_dy=DEFAULT_ALIAS_DY_PX,
+  alias_kmax=DEFAULT_ALIAS_KMAX,
 ):
+  """Align `moving_image` to `reference_image` using phase correlation.
+
+  Full-frame and (optionally) left/right beam-window shifts are unwrapped
+  around `expected_shift` (pixels, (y, x)), combined by a per-axis median of
+  finite candidates, scaled by `shift_gain`, and applied with cubic spline
+  interpolation. Returns the aligned image plus shift diagnostics.
+  """
   full_shift = _compute_phase_shift(reference_image, moving_image, upsample_factor)
 
   left_shift = {"shift_y": np.nan, "shift_x": np.nan}
@@ -206,6 +260,14 @@ def align_image_to_reference(
 
 
 def stack_long_exposures(calibrated_frames, alignment_config_or_upsample):
+  """Register and sum long exposures per plate.
+
+  The first long frame of each plate is the reference. Each subsequent frame
+  is aligned to it using the previous frame's applied shift as the expected
+  shift for alias unwrapping. Returns per-plate dicts with reference image,
+  aligned images, summed `long_stacked` image, `short_image` and the
+  alignment table. Raises ValueError if a plate has no long frames.
+  """
   settings = _resolve_alignment_settings(alignment_config_or_upsample)
   upsample_factor = settings["upsample_factor"]
   beam_window_fraction = settings["beam_window_fraction"]

@@ -22,8 +22,18 @@ from polarimetry_pipeline.visualization import make_image_normalization
 OUT_TABLE = Path("tables/manual_long_extras")
 OUT_VIS = Path("visualizations/manual_long_extras")
 
+# Provisional plate scale: assume the 385 px frame spans about 10 arcmin.
+P1_FRAME_WIDTH_ARCMIN = 10.0
+P1_FRAME_WIDTH_PX = 385.0
+ARCSEC_PER_ARCMIN = 60.0
+ARCSEC_PER_DEGREE = 3600.0
+DIFFRACTION_WAVELENGTH_M = 550e-9
+TELESCOPE_DIAMETER_M = 1.0
+DIFFRACTION_CONSTANT = 1.22
+
 
 def robust_stats(values: np.ndarray) -> tuple[float, float]:
+  """Return (median, 1.4826*MAD) over finite values, or NaNs if none."""
   vals = np.asarray(values, dtype=float)
   vals = vals[np.isfinite(vals)]
   if len(vals) == 0:
@@ -34,6 +44,7 @@ def robust_stats(values: np.ndarray) -> tuple[float, float]:
 
 
 def compute_ellipticity(fwhm_x: np.ndarray, fwhm_y: np.ndarray) -> np.ndarray:
+  """Return ellipticity 1 - minor/major from x/y FWHM arrays."""
   minor = np.minimum(fwhm_x, fwhm_y)
   major = np.maximum(fwhm_x, fwhm_y)
   with np.errstate(divide="ignore", invalid="ignore"):
@@ -42,6 +53,7 @@ def compute_ellipticity(fwhm_x: np.ndarray, fwhm_y: np.ndarray) -> np.ndarray:
 
 
 def nearest_source_row(source_table: pd.DataFrame, x: float, y: float):
+  """Return the row whose (xcentroid, ycentroid) is nearest to (x, y)."""
   if len(source_table) == 0:
     return None
   dx = source_table["xcentroid"].to_numpy(dtype=float) - float(x)
@@ -51,6 +63,11 @@ def nearest_source_row(source_table: pd.DataFrame, x: float, y: float):
 
 
 def radial_profile(image: np.ndarray, x0: float, y0: float, rmax: float = 12.0):
+  """Compute radial profile values at 0-`rmax` pixels in 0.5-pixel annuli.
+
+  Each sample is the median of image pixels whose radial distance falls in
+  [r0, r0 + 0.5). Returns `(radii, values)` arrays.
+  """
   h, w = image.shape
   xg, yg = np.meshgrid(np.arange(w), np.arange(h))
   rr = np.sqrt((xg - x0) ** 2 + (yg - y0) ** 2)
@@ -63,6 +80,7 @@ def radial_profile(image: np.ndarray, x0: float, y0: float, rmax: float = 12.0):
 
 
 def cutout(image: np.ndarray, x: float, y: float, half: int = 12):
+  """Return a (2*half+1)-pixel square image cutout centered near (x, y)."""
   xi = int(round(x))
   yi = int(round(y))
   y1 = max(0, yi - half)
@@ -73,6 +91,7 @@ def cutout(image: np.ndarray, x: float, y: float, half: int = 12):
 
 
 def main():
+  """Run the manual-long pipeline and generate PSF/profile summary outputs."""
   OUT_TABLE.mkdir(parents=True, exist_ok=True)
   OUT_VIS.mkdir(parents=True, exist_ok=True)
 
@@ -130,8 +149,7 @@ def main():
     fwhm_by_plate[plate] = src["fwhm_mean"].to_numpy(dtype=float)
 
   plate_psf = pd.DataFrame(plate_rows)
-  # Provisional scale: assume the 385 px frame spans about 10 arcmin on sky.
-  arcsec_per_px = (10.0 * 60.0) / 385.0
+  arcsec_per_px = (P1_FRAME_WIDTH_ARCMIN * ARCSEC_PER_ARCMIN) / P1_FRAME_WIDTH_PX
   plate_psf["fwhm_median_arcsec"] = plate_psf["fwhm_median_px"] * arcsec_per_px
   plate_psf.to_csv(OUT_TABLE / "plate_psf_summary.csv", index=False)
 
@@ -227,7 +245,7 @@ def main():
     peak = np.nanmax(vv)
     prof = (vv - bg) / max(peak - bg, 1e-9)
     ax.plot(rr, prof, lw=1.6, label=f"Star {sid}")
-    for r0, p0 in zip(rr, prof):
+    for r0, p0 in zip(rr, prof, strict=True):
       radial_rows.append({"star_id": sid, "radius_px": r0, "norm_profile": p0})
   ax.set_xlabel("Radius (pixels)")
   ax.set_ylabel("Normalized intensity")
@@ -349,7 +367,13 @@ def main():
   fig.savefig(OUT_VIS / "manual_long_ellipticity_summary.png", dpi=220)
   plt.close(fig)
 
-  diffraction_arcsec = 1.22 * 550e-9 * (180.0 / np.pi) * 3600.0
+  diffraction_arcsec = (
+    DIFFRACTION_CONSTANT
+    * DIFFRACTION_WAVELENGTH_M
+    / TELESCOPE_DIAMETER_M
+    * (180.0 / np.pi)
+    * ARCSEC_PER_DEGREE
+  )
   fig, ax = plt.subplots(figsize=(8.0, 4.6))
   y = np.arange(len(plate_psf))
   ax.barh(y, plate_psf["fwhm_median_arcsec"], color="#2a9d8f", alpha=0.85)

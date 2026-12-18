@@ -1,3 +1,5 @@
+"""Bias calibration and science-frame filename parsing."""
+
 import re
 
 import numpy as np
@@ -5,6 +7,11 @@ import pandas as pd
 
 
 def build_master_bias(bias_files, read_fits_image):
+  """Stack bias frames along a new leading axis and take the pixel median.
+
+  Returns a dict with `bias_stack` (shape (n_bias, y, x)) and `master_bias`
+  (shape (y, x)).
+  """
   bias_stack = np.stack([read_fits_image(path) for path in bias_files], axis=0)
   master_bias = np.median(bias_stack, axis=0)
   return {
@@ -14,6 +21,13 @@ def build_master_bias(bias_files, read_fits_image):
 
 
 def parse_science_filename(path):
+  """Parse plate, exposure type and exposure index from a science filename.
+
+  Filenames encode the plate as p1-p4 and the exposure as an `l` (long) or
+  `s` (short) code followed by an integer index, e.g. `p2_l1.fits`.
+  Returns a dict with `path`, `plate`, `exposure` ("long" or "short") and
+  `exposure_index`. Raises ValueError if the plate or exposure code is absent.
+  """
   stem = path.stem.lower()
 
   plate_match = re.search(r"p([1-4])", stem)
@@ -49,6 +63,14 @@ def parse_science_filename(path):
 
 
 def calibrate_science_frames(fits_files, master_bias, read_fits_image):
+  """Subtract the master bias and group calibrated science frames by plate.
+
+  Long exposures are stored as lists per plate; each plate may have at most
+  one short exposure. Returns `(grouped, manifest)` where `grouped` maps
+  plate name to {"long": [arrays], "short": array or None} and `manifest`
+  is a DataFrame of file metadata and image shapes. Raises ValueError if a
+  plate has more than one short exposure.
+  """
   grouped = {
     "p1": {"long": [], "short": None},
     "p2": {"long": [], "short": None},

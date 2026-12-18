@@ -1,3 +1,13 @@
+"""Differential photometry pipeline for the PHY 669 Project 4 BL Lac data.
+
+The pipeline calibrates nightly science frames with bias, dark, and flat
+masters, measures aperture photometry for the target and reference stars,
+combines the reference stars into an ensemble, and writes CSV, PNG, and JSON
+products. Photometry values are in detector counts, exposures are in seconds,
+observation times are in Julian Date or Modified Julian Date (days), and
+aperture radii and annulus bounds are in arcseconds.
+"""
+
 import argparse
 import csv
 import json
@@ -8,22 +18,94 @@ from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
-from matplotlib.ticker import ScalarFormatter
 import numpy as np
+from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.stats import sigma_clipped_stats
 from astropy.time import Time
 from astropy.visualization import simple_norm
 from astropy.wcs import WCS
-from astropy import units as u
-from photutils.aperture import SkyCircularAnnulus
-from photutils.aperture import SkyCircularAperture
-from photutils.aperture import aperture_photometry
+from matplotlib.ticker import ScalarFormatter
+from photutils.aperture import (
+  SkyCircularAnnulus,
+  SkyCircularAperture,
+  aperture_photometry,
+)
+
+PROJECT_DIRECTORY = Path(__file__).resolve().parent
+DEFAULT_REGION_FILE_NAME = "RefStar_BLLac.reg"
+JULIAN_DATE_MJD_OFFSET_DAYS = 2400000.5
+MAGNITUDE_FACTOR_PER_NATURAL_LOG_FLUX = 2.5 / math.log(10.0)
+SIGMA_CLIP_SIGMA = 3.0
+SIGMA_CLIP_MAX_ITERATIONS = 5
+HOURS_PER_DAY = 24.0
+FRAME_NOISE_FALLBACK_COUNTS = 1.0
+FRAME_NOISE_FLOOR_COUNTS = 1e-6
+DIFFERENTIAL_MAG_ERR_RATIO_FLOOR = 1e-12
+
+PHOTOMETRY_TABLE_COLUMNS = [
+  "date",
+  "jd",
+  "mjd",
+  "frame_path",
+  "source_id",
+  "net_flux_counts",
+  "net_flux_error_counts",
+  "instrumental_mag",
+  "instrumental_mag_err",
+  "quality_flag",
+  "flat_origin_date",
+  "preview_path",
+]
+LIGHT_CURVE_TABLE_COLUMNS = [
+  "date",
+  "jd",
+  "mjd",
+  "frame_path",
+  "target_inst_mag",
+  "ensemble_ref_mag",
+  "differential_mag",
+  "differential_mag_err",
+  "flat_origin_date",
+  "used_flat_fallback",
+  "preview_path",
+]
+REFERENCE_STABILITY_TABLE_COLUMNS = [
+  "date",
+  "source_id",
+  "n_points",
+  "mean_inst_mag",
+  "std_inst_mag",
+  "peak_to_peak_mag",
+  "mean_inst_mag_err",
+]
+NIGHTLY_VARIABILITY_TABLE_COLUMNS = [
+  "date",
+  "n_points",
+  "jd_start",
+  "jd_end",
+  "mjd_start",
+  "mjd_end",
+  "duration_hours",
+  "differential_mag_min",
+  "differential_mag_max",
+  "peak_to_peak_mag",
+  "mean_differential_mag_err",
+  "median_differential_mag_err",
+  "peak_to_peak_over_mean_err",
+]
 
 
 @dataclass
 class PipelineConfig:
+  """Configuration and filesystem paths for one pipeline run.
+
+  Paths are filesystem locations; ``valid_image_shape`` is the expected
+  ``(height, width)`` frame shape in pixels, and ``flat_floor_value`` is the
+  minimum valid normalized flat response (dimensionless).
+  """
+
   data_root: Path
   output_root: Path
   region_file: Path
@@ -35,6 +117,12 @@ class PipelineConfig:
 
 @dataclass
 class NightRawFiles:
+  """Raw FITS file groups for one observing night.
+
+  ``date`` is the night directory name in ``yyyymmdd`` form; each file list
+  holds paths found in the matching bias, dark, flat, or science directory.
+  """
+
   date: str
   bias_files: list[Path]
   dark_files: list[Path]
@@ -44,6 +132,13 @@ class NightRawFiles:
 
 @dataclass
 class FitsFrame:
+  """Loaded FITS frame with sanitized header and observation timing metadata.
+
+  ``data`` is in detector counts, ``exposure_seconds`` is in seconds, and
+  ``julian_date`` and ``mjd`` are in days. Missing or unparseable timing
+  values are ``None``.
+  """
+
   path: Path
   data: np.ndarray
   header: fits.Header
@@ -54,6 +149,12 @@ class FitsFrame:
 
 @dataclass
 class ApertureDefinition:
+  """Sky aperture geometry for one source.
+
+  Coordinates are ICRS; the aperture radius and annulus bounds are in
+  arcseconds.
+  """
+
   source_id: str
   sky_coordinate: SkyCoord
   aperture_radius_arcsec: float
@@ -63,6 +164,13 @@ class ApertureDefinition:
 
 @dataclass
 class PhotometryMeasurement:
+  """Aperture-photometry result for one source in one frame.
+
+  Net fluxes and uncertainties are in counts, while instrumental magnitudes
+  and their uncertainties are in magnitudes. ``quality_flag`` is ``"OK"`` or a
+  pipe-separated set of diagnostic flags.
+  """
+
   source_id: str
   net_flux_counts: float
   net_flux_error_counts: float
@@ -71,11 +179,32 @@ class PhotometryMeasurement:
   quality_flag: str
 
 
+def format_reported_path(path: Path) -> str:
+  """Format a path for persisted CSV/JSON output and console reporting.
+
+  Paths inside the project directory are reported relative to it so anchored
+  defaults keep the established ``outputs/...`` path style regardless of the
+  working directory. Relative paths and paths outside the project are returned
+  unchanged as strings.
+  """
+  if path.is_absolute():
+    try:
+      return path.relative_to(PROJECT_DIRECTORY).as_posix()
+    except ValueError:
+      pass
+  return str(path)
+
+
 def build_pipeline_config() -> PipelineConfig:
+  """Return the default configuration with paths anchored to this script.
+
+  Anchoring avoids depending on the current working directory while retaining
+  the tracked ``RefStar_BLLac.reg`` region file as the default.
+  """
   return PipelineConfig(
-    data_root=Path("data"),
-    output_root=Path("outputs"),
-    region_file=Path("source/data_and_python_codes/RefStar_BLLac.reg"),
+    data_root=PROJECT_DIRECTORY / "data",
+    output_root=PROJECT_DIRECTORY / "outputs",
+    region_file=PROJECT_DIRECTORY / DEFAULT_REGION_FILE_NAME,
     target_id="BL-Lac",
     reference_ids=["ref-A", "ref-B", "ref-C"],
     valid_image_shape=(2048, 2048),
@@ -84,6 +213,7 @@ def build_pipeline_config() -> PipelineConfig:
 
 
 def parse_cli_arguments(default_config: PipelineConfig) -> PipelineConfig:
+  """Apply command-line path and target overrides to the default config."""
   parser = argparse.ArgumentParser()
   parser.add_argument("--data-root", type=Path, default=default_config.data_root)
   parser.add_argument("--output-root", type=Path, default=default_config.output_root)
@@ -102,6 +232,11 @@ def parse_cli_arguments(default_config: PipelineConfig) -> PipelineConfig:
 
 
 def discover_night_directories(data_root: Path) -> list[Path]:
+  """Return sorted ``yyyymmdd`` night directories under ``data_root``.
+
+  Raises ``FileNotFoundError`` or ``NotADirectoryError`` for invalid roots and
+  ``RuntimeError`` when no dated night directories exist.
+  """
   if not data_root.exists():
     raise FileNotFoundError(f"Data root does not exist: {data_root}")
   if not data_root.is_dir():
@@ -119,6 +254,7 @@ def discover_night_directories(data_root: Path) -> list[Path]:
 
 
 def list_fits_files(directory_path: Path) -> list[Path]:
+  """Return sorted FITS files (``.fits``/``.fit``/``.fts``) in a directory."""
   if not directory_path.exists() or not directory_path.is_dir():
     return []
   fits_extensions = {".fits", ".fit", ".fts"}
@@ -134,6 +270,7 @@ def list_fits_files(directory_path: Path) -> list[Path]:
 def choose_subdirectory(
   night_directory: Path, candidate_names: list[str]
 ) -> Path | None:
+  """Return the first child directory matching a candidate name, ignoring case."""
   lowercase_names = {candidate_name.lower() for candidate_name in candidate_names}
   for child_directory in sorted(
     [entry for entry in night_directory.iterdir() if entry.is_dir()]
@@ -144,6 +281,7 @@ def choose_subdirectory(
 
 
 def collect_night_raw_files(night_directory: Path) -> NightRawFiles:
+  """Collect raw bias, dark, flat, and science FITS paths for one night."""
   bias_directory = choose_subdirectory(night_directory, ["bias"])
   dark_directory = choose_subdirectory(night_directory, ["dark"])
   flat_directory = choose_subdirectory(night_directory, ["flat"])
@@ -158,43 +296,57 @@ def collect_night_raw_files(night_directory: Path) -> NightRawFiles:
 
 
 def sanitize_fits_header(header: fits.Header) -> fits.Header:
+  """Return a header copy with standardized WCS and observation-time keys.
+
+  Legacy ``RADECSYS`` is migrated to the standard ``RADESYS`` keyword when
+  ``RADESYS`` is absent. If ``DATE-OBS`` is present without ``MJD-OBS``, the
+  ISO timestamp is converted to MJD (days); malformed dates leave ``MJD-OBS``
+  absent so the frame can still be loaded.
+  """
   sanitized_header = header.copy()
-  if "RADECSYS" in sanitized_header and "RADESYSa" not in sanitized_header:
-    sanitized_header["RADESYSa"] = sanitized_header["RADECSYS"]
+  if "RADECSYS" in sanitized_header and "RADESYS" not in sanitized_header:
+    sanitized_header["RADESYS"] = sanitized_header["RADECSYS"]
     del sanitized_header["RADECSYS"]
   if "DATE-OBS" in sanitized_header and "MJD-OBS" not in sanitized_header:
     try:
-      sanitized_header["MJD-OBS"] = float(
-        Time(str(sanitized_header["DATE-OBS"]), format="isot", scale="utc").mjd
+      observation_time = Time(
+        str(sanitized_header["DATE-OBS"]), format="isot", scale="utc"
       )
-    except ValueError:
+      sanitized_header["MJD-OBS"] = float(observation_time.mjd)
+    except (TypeError, ValueError):
+      # Malformed DATE-OBS cannot be converted; keep loading with MJD absent.
       pass
   return sanitized_header
 
 
+def parse_optional_float(value: Any) -> float | None:
+  """Convert a FITS header value to float, or return ``None`` if invalid."""
+  if value is None:
+    return None
+  try:
+    return float(value)
+  except (TypeError, ValueError):
+    return None
+
+
 def load_fits_frame(file_path: Path) -> FitsFrame:
+  """Load a FITS primary image and its timing metadata.
+
+  Image data are converted to float detector counts, the header is sanitized,
+  exposure time is in seconds, and JD/MJD values are in days. Missing JD or
+  MJD is derived from the other using the JD-MJD offset when available.
+  """
   with fits.open(file_path) as hdul:
     header = sanitize_fits_header(hdul[0].header)
     image_data = np.asarray(hdul[0].data, dtype=float)
-  exposure_value = header.get("EXPTIME", 0.0)
-  try:
-    exposure_seconds = float(exposure_value)
-  except (TypeError, ValueError):
-    exposure_seconds = 0.0
-  julian_value = header.get("JD", None)
-  mjd_value = header.get("MJD-OBS", None)
-  try:
-    julian_date = float(julian_value) if julian_value is not None else None
-  except (TypeError, ValueError):
-    julian_date = None
-  try:
-    mjd = float(mjd_value) if mjd_value is not None else None
-  except (TypeError, ValueError):
-    mjd = None
+  exposure_value = parse_optional_float(header.get("EXPTIME"))
+  exposure_seconds = exposure_value if exposure_value is not None else 0.0
+  julian_date = parse_optional_float(header.get("JD"))
+  mjd = parse_optional_float(header.get("MJD-OBS"))
   if julian_date is None and mjd is not None:
-    julian_date = mjd + 2400000.5
+    julian_date = mjd + JULIAN_DATE_MJD_OFFSET_DAYS
   if mjd is None and julian_date is not None:
-    mjd = julian_date - 2400000.5
+    mjd = julian_date - JULIAN_DATE_MJD_OFFSET_DAYS
   return FitsFrame(
     path=file_path,
     data=image_data,
@@ -206,13 +358,15 @@ def load_fits_frame(file_path: Path) -> FitsFrame:
 
 
 def row_mjd(row: dict[str, Any]) -> float:
+  """Return a result row's MJD (days), deriving it from JD when needed."""
   mjd_value = row.get("mjd")
   if mjd_value is not None:
     return float(mjd_value)
-  return float(row["jd"]) - 2400000.5
+  return float(row["jd"]) - JULIAN_DATE_MJD_OFFSET_DAYS
 
 
 def configure_mjd_axis(axis: Any) -> None:
+  """Format a plot x-axis with plain MJD tick labels."""
   formatter = ScalarFormatter(useOffset=False)
   formatter.set_scientific(False)
   axis.xaxis.set_major_formatter(formatter)
@@ -221,6 +375,7 @@ def configure_mjd_axis(axis: Any) -> None:
 def ensure_same_shape(
   image_stack: list[np.ndarray], expected_shape: tuple[int, int]
 ) -> list[np.ndarray]:
+  """Return images whose ``(height, width)`` shape matches ``expected_shape``."""
   valid_images = []
   for image_data in image_stack:
     if image_data.shape == expected_shape:
@@ -231,6 +386,7 @@ def ensure_same_shape(
 def stack_master_bias(
   bias_files: list[Path], expected_shape: tuple[int, int]
 ) -> np.ndarray:
+  """Median-combine valid bias frames into a master bias frame in counts."""
   bias_images = [load_fits_frame(path).data for path in bias_files]
   valid_bias_images = ensure_same_shape(bias_images, expected_shape)
   if not valid_bias_images:
@@ -243,6 +399,12 @@ def stack_master_dark_counts_per_second(
   master_bias: np.ndarray,
   expected_shape: tuple[int, int],
 ) -> np.ndarray:
+  """Build a master dark in counts per second from valid dark frames.
+
+  Each dark frame is bias-subtracted, divided by its exposure time in seconds,
+  and median-combined. Mismatched-shape frames and non-positive exposures are
+  skipped.
+  """
   dark_rate_images = []
   for dark_file in dark_files:
     dark_frame = load_fits_frame(dark_file)
@@ -264,6 +426,12 @@ def stack_master_flat(
   expected_shape: tuple[int, int],
   flat_floor_value: float,
 ) -> np.ndarray:
+  """Build a dimensionless normalized master flat from valid flat frames.
+
+  Flat frames are bias- and dark-corrected using their exposure time in
+  seconds, median-combined, and divided by the median positive finite pixel
+  value. Values below ``flat_floor_value`` or non-finite are replaced with 1.
+  """
   corrected_flat_images = []
   for flat_file in flat_files:
     flat_frame = load_fits_frame(flat_file)
@@ -299,6 +467,7 @@ def save_master_products(
   master_dark_counts_per_second: np.ndarray,
   master_flat: np.ndarray | None,
 ) -> dict[str, str]:
+  """Write master FITS products for ``night_date`` and return reported paths."""
   master_directory = output_root / "masters" / night_date
   master_directory.mkdir(parents=True, exist_ok=True)
   bias_path = master_directory / "master_bias.fits"
@@ -306,13 +475,13 @@ def save_master_products(
   fits.writeto(bias_path, data=master_bias, overwrite=True)
   fits.writeto(dark_path, data=master_dark_counts_per_second, overwrite=True)
   output_paths: dict[str, str] = {
-    "master_bias": str(bias_path),
-    "master_dark_counts_per_second": str(dark_path),
+    "master_bias": format_reported_path(bias_path),
+    "master_dark_counts_per_second": format_reported_path(dark_path),
   }
   if master_flat is not None:
     flat_path = master_directory / "master_flat.fits"
     fits.writeto(flat_path, data=master_flat, overwrite=True)
-    output_paths["master_flat"] = str(flat_path)
+    output_paths["master_flat"] = format_reported_path(flat_path)
   return output_paths
 
 
@@ -322,6 +491,11 @@ def calibrate_science_frame(
   master_dark_counts_per_second: np.ndarray,
   master_flat: np.ndarray,
 ) -> np.ndarray:
+  """Calibrate a science frame in counts.
+
+  Applies ``(raw - bias - dark_rate * exposure) / flat`` using exposure in
+  seconds, dark rate in counts/second, and dimensionless normalized flat.
+  """
   calibrated_image = (
     science_frame.data
     - master_bias
@@ -338,6 +512,7 @@ def save_calibrated_frame(
   flat_origin_date: str,
   used_flat_fallback: bool,
 ) -> Path:
+  """Write a calibrated science FITS frame with flat-origin provenance headers."""
   calibrated_directory = output_root / "calibrated" / night_date
   calibrated_directory.mkdir(parents=True, exist_ok=True)
   output_path = calibrated_directory / f"{science_frame.path.stem}_calibrated.fits"
@@ -357,6 +532,7 @@ def save_calibrated_frame_preview(
   science_frame: FitsFrame,
   calibrated_image: np.ndarray,
 ) -> Path:
+  """Write a square-root-stretched PNG preview of a calibrated frame."""
   preview_directory = output_root / "calibrated_png" / night_date
   preview_directory.mkdir(parents=True, exist_ok=True)
   output_path = preview_directory / f"{science_frame.path.stem}_calibrated.png"
@@ -376,36 +552,39 @@ def save_calibrated_frame_preview(
 
 
 def parse_region_line(line_text: str) -> tuple[str, str, str, list[float]] | None:
+  """Parse one labeled DS9 circle or annulus region line.
+
+  Returns ``(source_id, shape_name, "ra,dec", radii_arcsec)`` or ``None`` for
+  unsupported or unlabeled lines. Coordinates remain text for later parsing;
+  radii are in arcseconds.
+  """
   text_match = re.search(r"text=\{([^}]+)\}", line_text)
   if text_match is None:
     return None
   source_id = text_match.group(1).strip()
-  if line_text.startswith("circle("):
-    values_match = re.search(r"circle\(([^)]+)\)", line_text)
-    if values_match is None:
-      return None
-    values = [part.strip() for part in values_match.group(1).split(",")]
+  shape_match = re.match(r"(circle|annulus)\(([^)]+)\)", line_text)
+  if shape_match is None:
+    return None
+  shape_name, raw_values = shape_match.groups()
+  values = [part.strip() for part in raw_values.split(",")]
+  coordinate_text = f"{values[0]},{values[1]}"
+  if shape_name == "circle":
     radius_arcsec = float(values[2].replace('"', ""))
-    return source_id, "circle", f"{values[0]},{values[1]}", [radius_arcsec]
-  if line_text.startswith("annulus("):
-    values_match = re.search(r"annulus\(([^)]+)\)", line_text)
-    if values_match is None:
-      return None
-    values = [part.strip() for part in values_match.group(1).split(",")]
-    inner_arcsec = float(values[2].replace('"', ""))
-    outer_arcsec = float(values[3].replace('"', ""))
-    return (
-      source_id,
-      "annulus",
-      f"{values[0]},{values[1]}",
-      [inner_arcsec, outer_arcsec],
-    )
-  return None
+    return source_id, shape_name, coordinate_text, [radius_arcsec]
+  inner_arcsec = float(values[2].replace('"', ""))
+  outer_arcsec = float(values[3].replace('"', ""))
+  return source_id, shape_name, coordinate_text, [inner_arcsec, outer_arcsec]
 
 
 def parse_region_file(
   region_file: Path, required_ids: list[str]
 ) -> list[ApertureDefinition]:
+  """Parse aperture definitions for ``required_ids`` from a DS9 region file.
+
+  Coordinates are interpreted as ICRS right ascension (hourangle) and
+  declination (degrees); radii are in arcseconds. Definitions are returned in
+  the order of ``required_ids`` and missing entries raise an error.
+  """
   if not region_file.exists():
     raise FileNotFoundError(f"Region file not found: {region_file}")
   source_coordinate_map: dict[str, str] = {}
@@ -457,22 +636,30 @@ def parse_region_file(
 def calculate_magnitude_from_flux(
   net_flux_counts: float, net_flux_error_counts: float
 ) -> tuple[float, float]:
+  """Convert net flux and error in counts to instrumental magnitude and error.
+
+  Uses ``m = -2.5 log10(flux)`` and propagates
+  ``sigma_m = (2.5 / ln(10)) * (sigma_flux / flux)``. Non-positive or
+  non-finite inputs yield NaN magnitudes or errors as appropriate.
+  """
   if not np.isfinite(net_flux_counts) or net_flux_counts <= 0.0:
     return float("nan"), float("nan")
   instrumental_magnitude = -2.5 * math.log10(net_flux_counts)
   if not np.isfinite(net_flux_error_counts) or net_flux_error_counts <= 0.0:
     return instrumental_magnitude, float("nan")
-  instrumental_magnitude_error = (2.5 / math.log(10.0)) * (
+  instrumental_magnitude_error = MAGNITUDE_FACTOR_PER_NATURAL_LOG_FLUX * (
     net_flux_error_counts / net_flux_counts
   )
   return instrumental_magnitude, instrumental_magnitude_error
 
 
 def normalize_target_name(target_name: str) -> str:
+  """Lowercase a target name and strip characters other than a-z and 0-9."""
   return re.sub(r"[^a-z0-9]", "", target_name.lower())
 
 
 def is_target_frame(header: fits.Header, target_id: str) -> bool:
+  """Return whether the FITS ``OBJECT`` matches ``target_id`` after normalization."""
   object_name = str(header.get("OBJECT", ""))
   normalized_object_name = normalize_target_name(object_name)
   normalized_target_name = normalize_target_name(target_id)
@@ -482,12 +669,29 @@ def is_target_frame(header: fits.Header, target_id: str) -> bool:
   )
 
 
+def extract_float_column(rows: list[dict[str, Any]], field_name: str) -> np.ndarray:
+  """Extract one numeric field from result rows as a float array."""
+  return np.array([float(row[field_name]) for row in rows], dtype=float)
+
+
+def extract_mjd_values(rows: list[dict[str, Any]]) -> np.ndarray:
+  """Extract MJD values (days) from result rows, deriving them from JD if needed."""
+  return np.array([row_mjd(row) for row in rows], dtype=float)
+
+
 def measure_single_source(
   calibrated_image: np.ndarray,
   image_wcs: WCS,
   aperture_definition: ApertureDefinition,
   frame_noise_sigma: float,
 ) -> PhotometryMeasurement:
+  """Measure aperture photometry for one source on a WCS-calibrated image.
+
+  ``calibrated_image`` is in counts and ``frame_noise_sigma`` is the per-pixel
+  noise scale in counts. Local background comes from sigma-clipped annulus
+  pixels (median and standard deviation). Returns net flux/error in counts,
+  instrumental magnitude/error in magnitudes, and quality flags.
+  """
   quality_flags: list[str] = []
   source_aperture = SkyCircularAperture(
     aperture_definition.sky_coordinate,
@@ -519,7 +723,6 @@ def measure_single_source(
     error=error_image,
   )
   aperture_sum_counts = float(photometry_table["aperture_sum_0"][0])
-  annulus_sum_counts = float(photometry_table["aperture_sum_1"][0])
   aperture_sum_error = float(photometry_table["aperture_sum_err_0"][0])
   annulus_sum_error = float(photometry_table["aperture_sum_err_1"][0])
   annulus_mask = source_annulus_pixel.to_mask(method="center")
@@ -533,8 +736,8 @@ def measure_single_source(
   else:
     _, background_median_per_pixel, background_standard_deviation = sigma_clipped_stats(
       annulus_values,
-      sigma=3.0,
-      maxiters=5,
+      sigma=SIGMA_CLIP_SIGMA,
+      maxiters=SIGMA_CLIP_MAX_ITERATIONS,
     )
     background_median_per_pixel = float(background_median_per_pixel)
     background_standard_deviation = float(background_standard_deviation)
@@ -574,6 +777,7 @@ def measure_single_source(
 def write_csv_rows(
   output_path: Path, fieldnames: list[str], row_values: list[dict[str, Any]]
 ) -> None:
+  """Write rows with the given column order to a CSV file, creating parents."""
   output_path.parent.mkdir(parents=True, exist_ok=True)
   with output_path.open("w", newline="") as csv_file:
     writer = csv.DictWriter(csv_file, fieldnames=fieldnames)
@@ -581,19 +785,41 @@ def write_csv_rows(
     writer.writerows(row_values)
 
 
+def configure_magnitude_axis(axis: Any, y_label: str) -> None:
+  """Apply shared magnitude-axis styling and MJD formatting to an axis."""
+  axis.set_ylabel(y_label)
+  axis.invert_yaxis()
+  axis.grid(alpha=0.2)
+  configure_mjd_axis(axis)
+
+
+def create_nightly_axes(available_dates: list[str]) -> tuple[Any, Any]:
+  """Create one stacked plot axis per night for a nightly diagnostic figure."""
+  figure, axes = plt.subplots(
+    len(available_dates),
+    1,
+    figsize=(8, 3.6 * len(available_dates)),
+    squeeze=False,
+  )
+  return figure, axes
+
+
+def save_nightly_figure(figure: Any, axes: Any, output_path: Path) -> None:
+  """Add the shared MJD label, then save and close a stacked nightly figure."""
+  axes[-1, 0].set_xlabel("Modified Julian Date (MJD)")
+  figure.tight_layout()
+  figure.savefig(output_path, dpi=200)
+  plt.close(figure)
+
+
 def write_light_curve_plot(
   light_curve_rows: list[dict[str, Any]], output_path: Path
 ) -> None:
+  """Write a differential-magnitude (mag) versus MJD (days) errorbar plot."""
   output_path.parent.mkdir(parents=True, exist_ok=True)
-  mjd_values = np.array([row_mjd(row) for row in light_curve_rows], dtype=float)
-  differential_magnitudes = np.array(
-    [float(row["differential_mag"]) for row in light_curve_rows],
-    dtype=float,
-  )
-  differential_errors = np.array(
-    [float(row["differential_mag_err"]) for row in light_curve_rows],
-    dtype=float,
-  )
+  mjd_values = extract_mjd_values(light_curve_rows)
+  differential_magnitudes = extract_float_column(light_curve_rows, "differential_mag")
+  differential_errors = extract_float_column(light_curve_rows, "differential_mag_err")
   plt.figure(figsize=(8, 5))
   plt.errorbar(
     mjd_values,
@@ -604,19 +830,18 @@ def write_light_curve_plot(
     linewidth=1,
     capsize=2,
   )
-  plt.xlabel("Modified Julian Date (MJD)")
-  plt.ylabel("Differential Magnitude")
-  plt.grid(alpha=0.2)
-  plt.gca().invert_yaxis()
-  configure_mjd_axis(plt.gca())
+  axis = plt.gca()
+  axis.set_xlabel("Modified Julian Date (MJD)")
+  configure_magnitude_axis(axis, "Differential Magnitude")
   plt.tight_layout()
   plt.savefig(output_path, dpi=200)
   plt.close()
 
 
 def group_light_curve_rows_by_date(
-  light_curve_rows: list[dict[str, Any]]
+  light_curve_rows: list[dict[str, Any]],
 ) -> dict[str, list[dict[str, Any]]]:
+  """Group light-curve rows by date string and sort each group by MJD."""
   grouped_rows: dict[str, list[dict[str, Any]]] = {}
   for row in light_curve_rows:
     grouped_rows.setdefault(str(row["date"]), []).append(row)
@@ -626,8 +851,9 @@ def group_light_curve_rows_by_date(
 
 
 def group_photometry_rows_by_date_and_source(
-  photometry_rows: list[dict[str, Any]]
+  photometry_rows: list[dict[str, Any]],
 ) -> dict[str, dict[str, list[dict[str, Any]]]]:
+  """Group photometry rows by date then source ID, sorting each by MJD."""
   grouped_rows: dict[str, dict[str, list[dict[str, Any]]]] = {}
   for row in photometry_rows:
     grouped_rows.setdefault(str(row["date"]), {}).setdefault(
@@ -642,6 +868,13 @@ def group_photometry_rows_by_date_and_source(
 def build_reference_star_stability_rows(
   photometry_rows: list[dict[str, Any]], reference_ids: list[str]
 ) -> list[dict[str, Any]]:
+  """Summarize nightly reference-star instrumental magnitude stability.
+
+  Returns one row per night and reference source with point count and
+  instrumental magnitude statistics (magnitudes), plus mean magnitude error
+  (magnitudes). Rows with non-finite instrumental magnitudes are excluded from
+  the magnitude statistics.
+  """
   grouped_rows = group_photometry_rows_by_date_and_source(photometry_rows)
   stability_rows: list[dict[str, Any]] = []
   for night_date in sorted(grouped_rows):
@@ -649,13 +882,9 @@ def build_reference_star_stability_rows(
       source_rows = grouped_rows[night_date].get(source_id, [])
       if not source_rows:
         continue
-      instrumental_magnitudes = np.array(
-        [float(row["instrumental_mag"]) for row in source_rows],
-        dtype=float,
-      )
-      instrumental_magnitude_errors = np.array(
-        [float(row["instrumental_mag_err"]) for row in source_rows],
-        dtype=float,
+      instrumental_magnitudes = extract_float_column(source_rows, "instrumental_mag")
+      instrumental_magnitude_errors = extract_float_column(
+        source_rows, "instrumental_mag_err"
       )
       finite_magnitude_mask = np.isfinite(instrumental_magnitudes)
       if not np.any(finite_magnitude_mask):
@@ -689,6 +918,7 @@ def write_reference_star_stability_plot(
   reference_ids: list[str],
   output_path: Path,
 ) -> None:
+  """Write stacked nightly reference-star instrumental magnitude plots (mag)."""
   grouped_rows = group_photometry_rows_by_date_and_source(photometry_rows)
   available_dates = [
     night_date
@@ -698,30 +928,21 @@ def write_reference_star_stability_plot(
   if not available_dates:
     return
   output_path.parent.mkdir(parents=True, exist_ok=True)
-  figure, axes = plt.subplots(
-    len(available_dates),
-    1,
-    figsize=(8, 3.6 * len(available_dates)),
-    squeeze=False,
-  )
+  figure, axes = create_nightly_axes(available_dates)
   source_colors = {
     "ref-A": "tab:orange",
     "ref-B": "tab:green",
     "ref-C": "tab:blue",
   }
-  for axis, night_date in zip(axes[:, 0], available_dates):
+  for axis, night_date in zip(axes[:, 0], available_dates, strict=True):
     for source_id in reference_ids:
       source_rows = grouped_rows[night_date].get(source_id, [])
       if not source_rows:
         continue
-      mjd_values = np.array([row_mjd(row) for row in source_rows], dtype=float)
-      instrumental_magnitudes = np.array(
-        [float(row["instrumental_mag"]) for row in source_rows],
-        dtype=float,
-      )
-      instrumental_magnitude_errors = np.array(
-        [float(row["instrumental_mag_err"]) for row in source_rows],
-        dtype=float,
+      mjd_values = extract_mjd_values(source_rows)
+      instrumental_magnitudes = extract_float_column(source_rows, "instrumental_mag")
+      instrumental_magnitude_errors = extract_float_column(
+        source_rows, "instrumental_mag_err"
       )
       axis.errorbar(
         mjd_values,
@@ -734,58 +955,54 @@ def write_reference_star_stability_plot(
         label=source_id,
         color=source_colors.get(source_id),
       )
-      axis.set_title(f"Reference-star stability: {night_date}")
-      axis.set_ylabel("Instrumental Magnitude")
-      axis.invert_yaxis()
-      axis.grid(alpha=0.2)
-      axis.legend(fontsize=8, ncol=min(max(len(reference_ids), 1), 3))
-      configure_mjd_axis(axis)
-  axes[-1, 0].set_xlabel("Modified Julian Date (MJD)")
-  figure.tight_layout()
-  figure.savefig(output_path, dpi=200)
-  plt.close(figure)
+    axis.set_title(f"Reference-star stability: {night_date}")
+    configure_magnitude_axis(axis, "Instrumental Magnitude")
+    axis.legend(fontsize=8, ncol=min(max(len(reference_ids), 1), 3))
+  save_nightly_figure(figure, axes, output_path)
 
 
 def build_nightly_variability_summary_rows(
-  light_curve_rows_by_date: dict[str, list[dict[str, Any]]]
+  light_curve_rows_by_date: dict[str, list[dict[str, Any]]],
 ) -> list[dict[str, Any]]:
+  """Summarize per-night differential light-curve variability.
+
+  Returns rows with dates, point counts, JD/MJD start and end (days), duration
+  in hours, differential magnitude statistics (mag), and magnitude-error
+  statistics (mag).
+  """
   summary_rows: list[dict[str, Any]] = []
   for night_date in sorted(light_curve_rows_by_date):
     night_rows = light_curve_rows_by_date[night_date]
     if not night_rows:
       continue
-    mjd_values = np.array([row_mjd(row) for row in night_rows], dtype=float)
-    differential_magnitudes = np.array(
-      [float(row["differential_mag"]) for row in night_rows],
-      dtype=float,
+    mjd_values = extract_mjd_values(night_rows)
+    differential_magnitudes = extract_float_column(night_rows, "differential_mag")
+    differential_magnitude_errors = extract_float_column(
+      night_rows, "differential_mag_err"
     )
-    differential_magnitude_errors = np.array(
-      [float(row["differential_mag_err"]) for row in night_rows],
-      dtype=float,
+    differential_peak_to_peak = float(
+      np.max(differential_magnitudes) - np.min(differential_magnitudes)
     )
+    mean_differential_error = float(np.mean(differential_magnitude_errors))
     summary_rows.append(
-        {
-          "date": night_date,
-          "n_points": len(night_rows),
-          "jd_start": float(np.min(mjd_values) + 2400000.5),
-          "jd_end": float(np.max(mjd_values) + 2400000.5),
-          "mjd_start": float(np.min(mjd_values)),
-          "mjd_end": float(np.max(mjd_values)),
-          "duration_hours": float(
-            (np.max(mjd_values) - np.min(mjd_values)) * 24.0
-          ),
+      {
+        "date": night_date,
+        "n_points": len(night_rows),
+        "jd_start": float(np.min(mjd_values) + JULIAN_DATE_MJD_OFFSET_DAYS),
+        "jd_end": float(np.max(mjd_values) + JULIAN_DATE_MJD_OFFSET_DAYS),
+        "mjd_start": float(np.min(mjd_values)),
+        "mjd_end": float(np.max(mjd_values)),
+        "duration_hours": float(
+          (np.max(mjd_values) - np.min(mjd_values)) * HOURS_PER_DAY
+        ),
         "differential_mag_min": float(np.min(differential_magnitudes)),
         "differential_mag_max": float(np.max(differential_magnitudes)),
-        "peak_to_peak_mag": float(
-          np.max(differential_magnitudes) - np.min(differential_magnitudes)
-        ),
-        "mean_differential_mag_err": float(np.mean(differential_magnitude_errors)),
-        "median_differential_mag_err": float(
-          np.median(differential_magnitude_errors)
-        ),
+        "peak_to_peak_mag": differential_peak_to_peak,
+        "mean_differential_mag_err": mean_differential_error,
+        "median_differential_mag_err": float(np.median(differential_magnitude_errors)),
         "peak_to_peak_over_mean_err": float(
-          (np.max(differential_magnitudes) - np.min(differential_magnitudes))
-          / max(np.mean(differential_magnitude_errors), 1e-12)
+          differential_peak_to_peak
+          / max(mean_differential_error, DIFFERENTIAL_MAG_ERR_RATIO_FLOOR)
         ),
       }
     )
@@ -795,29 +1012,21 @@ def build_nightly_variability_summary_rows(
 def write_target_vs_ensemble_trends_plot(
   light_curve_rows_by_date: dict[str, list[dict[str, Any]]], output_path: Path
 ) -> None:
+  """Write stacked nightly target and ensemble instrumental magnitude plots (mag)."""
   available_dates = [
-    night_date for night_date in sorted(light_curve_rows_by_date) if light_curve_rows_by_date[night_date]
+    night_date
+    for night_date in sorted(light_curve_rows_by_date)
+    if light_curve_rows_by_date[night_date]
   ]
   if not available_dates:
     return
   output_path.parent.mkdir(parents=True, exist_ok=True)
-  figure, axes = plt.subplots(
-    len(available_dates),
-    1,
-    figsize=(8, 3.6 * len(available_dates)),
-    squeeze=False,
-  )
-  for axis, night_date in zip(axes[:, 0], available_dates):
+  figure, axes = create_nightly_axes(available_dates)
+  for axis, night_date in zip(axes[:, 0], available_dates, strict=True):
     night_rows = light_curve_rows_by_date[night_date]
-    mjd_values = np.array([row_mjd(row) for row in night_rows], dtype=float)
-    target_magnitudes = np.array(
-      [float(row["target_inst_mag"]) for row in night_rows],
-      dtype=float,
-    )
-    ensemble_magnitudes = np.array(
-      [float(row["ensemble_ref_mag"]) for row in night_rows],
-      dtype=float,
-    )
+    mjd_values = extract_mjd_values(night_rows)
+    target_magnitudes = extract_float_column(night_rows, "target_inst_mag")
+    ensemble_magnitudes = extract_float_column(night_rows, "ensemble_ref_mag")
     axis.plot(
       mjd_values,
       target_magnitudes,
@@ -837,18 +1046,13 @@ def write_target_vs_ensemble_trends_plot(
       color="tab:purple",
     )
     axis.set_title(f"Target and ensemble trends: {night_date}")
-    axis.set_ylabel("Instrumental Magnitude")
-    axis.invert_yaxis()
-    axis.grid(alpha=0.2)
+    configure_magnitude_axis(axis, "Instrumental Magnitude")
     axis.legend(fontsize=8)
-    configure_mjd_axis(axis)
-  axes[-1, 0].set_xlabel("Modified Julian Date (MJD)")
-  figure.tight_layout()
-  figure.savefig(output_path, dpi=200)
-  plt.close(figure)
+  save_nightly_figure(figure, axes, output_path)
 
 
 def run_pipeline(config: PipelineConfig) -> None:
+  """Run calibration, photometry, analysis, and output writing for ``config``."""
   night_directories = discover_night_directories(config.data_root)
   first_night_date = night_directories[0].name
   night_files_by_date = {
@@ -948,7 +1152,7 @@ def run_pipeline(config: PipelineConfig) -> None:
       if not is_target_frame(science_frame.header, config.target_id):
         skipped_frames.append(
           {
-            "file": str(science_file),
+            "file": format_reported_path(science_file),
             "reason": "object does not match target",
           }
         )
@@ -956,7 +1160,7 @@ def run_pipeline(config: PipelineConfig) -> None:
       if science_frame.data.shape != config.valid_image_shape:
         skipped_frames.append(
           {
-            "file": str(science_file),
+            "file": format_reported_path(science_file),
             "reason": "unexpected image shape",
           }
         )
@@ -981,11 +1185,13 @@ def run_pipeline(config: PipelineConfig) -> None:
         science_frame,
         calibrated_image,
       )
-      calibrated_preview_directories[night_files.date] = str(preview_path.parent)
+      calibrated_preview_directories[night_files.date] = format_reported_path(
+        preview_path.parent
+      )
       if science_frame.julian_date is None:
         skipped_frames.append(
           {
-            "file": str(science_file),
+            "file": format_reported_path(science_file),
             "reason": "missing JD header",
           }
         )
@@ -996,19 +1202,25 @@ def run_pipeline(config: PipelineConfig) -> None:
       except Exception:
         skipped_frames.append(
           {
-            "file": str(science_file),
+            "file": format_reported_path(science_file),
             "reason": "invalid WCS",
           }
         )
         continue
       _, _, frame_noise_sigma = sigma_clipped_stats(
-        calibrated_image, sigma=3.0, maxiters=5
+        calibrated_image,
+        sigma=SIGMA_CLIP_SIGMA,
+        maxiters=SIGMA_CLIP_MAX_ITERATIONS,
       )
       frame_noise_sigma = (
-        float(frame_noise_sigma) if np.isfinite(frame_noise_sigma) else 1.0
+        float(frame_noise_sigma)
+        if np.isfinite(frame_noise_sigma)
+        else FRAME_NOISE_FALLBACK_COUNTS
       )
-      frame_noise_sigma = max(frame_noise_sigma, 1e-6)
+      frame_noise_sigma = max(frame_noise_sigma, FRAME_NOISE_FLOOR_COUNTS)
       measurements_by_source: dict[str, PhotometryMeasurement] = {}
+      calibrated_path_text = format_reported_path(calibrated_path)
+      preview_path_text = format_reported_path(preview_path)
       for aperture_definition in aperture_definitions:
         measurement = measure_single_source(
           calibrated_image,
@@ -1022,7 +1234,7 @@ def run_pipeline(config: PipelineConfig) -> None:
             "date": night_files.date,
             "jd": science_frame.julian_date,
             "mjd": science_frame.mjd,
-            "frame_path": str(calibrated_path),
+            "frame_path": calibrated_path_text,
             "source_id": measurement.source_id,
             "net_flux_counts": measurement.net_flux_counts,
             "net_flux_error_counts": measurement.net_flux_error_counts,
@@ -1030,7 +1242,7 @@ def run_pipeline(config: PipelineConfig) -> None:
             "instrumental_mag_err": measurement.instrumental_magnitude_error,
             "quality_flag": measurement.quality_flag,
             "flat_origin_date": flat_origin_date,
-            "preview_path": str(preview_path),
+            "preview_path": preview_path_text,
           }
         )
       target_measurement = measurements_by_source.get(config.target_id)
@@ -1053,7 +1265,7 @@ def run_pipeline(config: PipelineConfig) -> None:
       ):
         skipped_frames.append(
           {
-            "file": str(science_file),
+            "file": format_reported_path(science_file),
             "reason": "insufficient valid target/reference photometry",
           }
         )
@@ -1090,14 +1302,14 @@ def run_pipeline(config: PipelineConfig) -> None:
           "date": night_files.date,
           "jd": science_frame.julian_date,
           "mjd": science_frame.mjd,
-          "frame_path": str(calibrated_path),
+          "frame_path": calibrated_path_text,
           "target_inst_mag": target_measurement.instrumental_magnitude,
           "ensemble_ref_mag": ensemble_reference_magnitude,
           "differential_mag": differential_magnitude,
           "differential_mag_err": differential_magnitude_error,
           "flat_origin_date": flat_origin_date,
           "used_flat_fallback": int(used_flat_fallback),
-          "preview_path": str(preview_path),
+          "preview_path": preview_path_text,
         }
       )
   photometry_rows.sort(
@@ -1142,86 +1354,27 @@ def run_pipeline(config: PipelineConfig) -> None:
   )
   write_csv_rows(
     photometry_output_path,
-    [
-      "date",
-      "jd",
-      "mjd",
-      "frame_path",
-      "source_id",
-      "net_flux_counts",
-      "net_flux_error_counts",
-      "instrumental_mag",
-      "instrumental_mag_err",
-      "quality_flag",
-      "flat_origin_date",
-      "preview_path",
-    ],
+    PHOTOMETRY_TABLE_COLUMNS,
     photometry_rows,
   )
   write_csv_rows(
     light_curve_output_path,
-    [
-      "date",
-      "jd",
-      "mjd",
-      "frame_path",
-      "target_inst_mag",
-      "ensemble_ref_mag",
-      "differential_mag",
-      "differential_mag_err",
-      "flat_origin_date",
-      "used_flat_fallback",
-      "preview_path",
-    ],
+    LIGHT_CURVE_TABLE_COLUMNS,
     light_curve_rows,
   )
   write_csv_rows(
     combined_light_curve_output_path,
-    [
-      "date",
-      "jd",
-      "mjd",
-      "frame_path",
-      "target_inst_mag",
-      "ensemble_ref_mag",
-      "differential_mag",
-      "differential_mag_err",
-      "flat_origin_date",
-      "used_flat_fallback",
-      "preview_path",
-    ],
+    LIGHT_CURVE_TABLE_COLUMNS,
     light_curve_rows,
   )
   write_csv_rows(
     reference_star_stability_output_path,
-    [
-      "date",
-      "source_id",
-      "n_points",
-      "mean_inst_mag",
-      "std_inst_mag",
-      "peak_to_peak_mag",
-      "mean_inst_mag_err",
-    ],
+    REFERENCE_STABILITY_TABLE_COLUMNS,
     reference_star_stability_rows,
   )
   write_csv_rows(
     nightly_variability_summary_output_path,
-      [
-        "date",
-        "n_points",
-        "jd_start",
-        "jd_end",
-        "mjd_start",
-        "mjd_end",
-        "duration_hours",
-        "differential_mag_min",
-      "differential_mag_max",
-      "peak_to_peak_mag",
-      "mean_differential_mag_err",
-      "median_differential_mag_err",
-      "peak_to_peak_over_mean_err",
-    ],
+    NIGHTLY_VARIABILITY_TABLE_COLUMNS,
     nightly_variability_summary_rows,
   )
   if light_curve_rows:
@@ -1231,9 +1384,13 @@ def run_pipeline(config: PipelineConfig) -> None:
       light_curve_rows_by_date,
       target_vs_ensemble_plot_path,
     )
-    output_map["light_curve_plot"] = str(plot_output_path)
-    output_map["combined_light_curve_plot"] = str(combined_plot_output_path)
-    output_map["target_vs_ensemble_trends_plot"] = str(target_vs_ensemble_plot_path)
+    output_map["light_curve_plot"] = format_reported_path(plot_output_path)
+    output_map["combined_light_curve_plot"] = format_reported_path(
+      combined_plot_output_path
+    )
+    output_map["target_vs_ensemble_trends_plot"] = format_reported_path(
+      target_vs_ensemble_plot_path
+    )
   if reference_star_stability_rows:
     write_reference_star_stability_plot(
       photometry_rows,
@@ -1250,41 +1407,41 @@ def run_pipeline(config: PipelineConfig) -> None:
     )
     write_csv_rows(
       nightly_table_path,
-      [
-        "date",
-        "jd",
-        "mjd",
-        "frame_path",
-        "target_inst_mag",
-        "ensemble_ref_mag",
-        "differential_mag",
-        "differential_mag_err",
-        "flat_origin_date",
-        "used_flat_fallback",
-        "preview_path",
-      ],
+      LIGHT_CURVE_TABLE_COLUMNS,
       night_rows,
     )
     write_light_curve_plot(night_rows, nightly_plot_path)
     nightly_output_map[night_date] = {
-      "table": str(nightly_table_path),
-      "plot": str(nightly_plot_path),
+      "table": format_reported_path(nightly_table_path),
+      "plot": format_reported_path(nightly_plot_path),
       "points": len(night_rows),
     }
-  output_map["frame_photometry_table"] = str(photometry_output_path)
-  output_map["differential_light_curve_table"] = str(light_curve_output_path)
-  output_map["combined_light_curve_table"] = str(combined_light_curve_output_path)
+  output_map["frame_photometry_table"] = format_reported_path(photometry_output_path)
+  output_map["differential_light_curve_table"] = format_reported_path(
+    light_curve_output_path
+  )
+  output_map["combined_light_curve_table"] = format_reported_path(
+    combined_light_curve_output_path
+  )
   output_map["diagnostic_tables"] = {
-    "reference_star_stability_by_night": str(reference_star_stability_output_path),
-    "nightly_variability_summary": str(nightly_variability_summary_output_path),
+    "reference_star_stability_by_night": format_reported_path(
+      reference_star_stability_output_path
+    ),
+    "nightly_variability_summary": format_reported_path(
+      nightly_variability_summary_output_path
+    ),
   }
   output_map["diagnostic_plots"] = {
-    "reference_star_stability_by_night": str(reference_star_stability_plot_path),
-    "target_vs_ensemble_trends_by_night": str(target_vs_ensemble_plot_path),
+    "reference_star_stability_by_night": format_reported_path(
+      reference_star_stability_plot_path
+    ),
+    "target_vs_ensemble_trends_by_night": format_reported_path(
+      target_vs_ensemble_plot_path
+    ),
   }
   output_map["nightly_light_curves"] = nightly_output_map
   output_map["calibrated_preview_directories"] = calibrated_preview_directories
-  output_map["summary_report"] = str(summary_output_path)
+  output_map["summary_report"] = format_reported_path(summary_output_path)
   summary_payload["counts"] = {
     "nights_discovered": len(night_directories),
     "photometry_rows": len(photometry_rows),
@@ -1300,10 +1457,11 @@ def run_pipeline(config: PipelineConfig) -> None:
   print(f"Nights discovered: {len(night_directories)}")
   print(f"Photometry rows written: {len(photometry_rows)}")
   print(f"Light curve points written: {len(light_curve_rows)}")
-  print(f"Summary report: {summary_output_path}")
+  print(f"Summary report: {format_reported_path(summary_output_path)}")
 
 
 def main() -> None:
+  """Run the pipeline with default configuration and CLI overrides."""
   default_config = build_pipeline_config()
   pipeline_config = parse_cli_arguments(default_config)
   run_pipeline(pipeline_config)

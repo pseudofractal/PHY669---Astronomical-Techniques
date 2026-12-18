@@ -1,4 +1,3 @@
-import pandas as pd
 from polarimetry_pipeline.config import (
   AlignmentConfig,
   DetectionConfig,
@@ -12,6 +11,7 @@ from polarimetry_pipeline.pipeline import run_pipeline
 
 
 def main():
+  """Run the manual-label pipeline and print summary diagnostics."""
   path_config = PathConfig()
   detection_config = DetectionConfig()
   photometry_config = PhotometryConfig(use_local_background_plane=True)
@@ -85,7 +85,7 @@ def main():
     for star_id in polarization_fit_table["star_id"]:
       print(path_config.visualization_directory / f"star_{int(star_id)}_r_fit.png")
 
-  forced_table = pd.read_csv("tables/forced_photometry_all.csv")
+  forced_table = results["forced_photometry_table"]
   mapping_table = find_best_plate_angle_mapping(forced_table)
   print(
     mapping_table[

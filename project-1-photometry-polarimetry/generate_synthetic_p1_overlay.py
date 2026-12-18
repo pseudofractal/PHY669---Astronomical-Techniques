@@ -1,3 +1,5 @@
+"""Render synthetic p1 stars and optionally overlay polarization vectors on sky."""
+
 from argparse import ArgumentParser
 from pathlib import Path
 
@@ -132,12 +134,14 @@ def _build_parser():
 
 
 def _load_csv(path: Path, table_name: str):
+  """Read a CSV file or raise FileNotFoundError naming the missing table."""
   if not path.exists():
     raise FileNotFoundError(f"{table_name} not found: {path}")
   return pd.read_csv(path)
 
 
 def _build_base_diagnostics(star_table: pd.DataFrame):
+  """Select star inclusion flags into a diagnostics table with sky columns."""
   diagnostics = star_table[
     [
       "star_id",
@@ -154,6 +158,7 @@ def _build_base_diagnostics(star_table: pd.DataFrame):
 
 
 def _append_meta_row(diagnostics: pd.DataFrame, note: str):
+  """Append a NaN-star metadata row carrying a diagnostic `note`."""
   row = {
     "star_id": np.nan,
     "has_flux": np.nan,
@@ -167,7 +172,23 @@ def _append_meta_row(diagnostics: pd.DataFrame, note: str):
   return pd.concat([diagnostics, pd.DataFrame([row])], ignore_index=True)
 
 
+def _write_diagnostics(diagnostics: pd.DataFrame, output_path: Path):
+  """Write the diagnostics table to CSV, creating parent directories."""
+  output_path.parent.mkdir(parents=True, exist_ok=True)
+  diagnostics.to_csv(output_path, index=False)
+
+
+def _print_saved_outputs(args, include_sky_overlay: bool = False):
+  """Print the output paths written by the script."""
+  print(f"Saved synthetic table: {args.output_table}")
+  print(f"Saved synthetic image: {args.synthetic_output}")
+  print(f"Saved diagnostics: {args.diagnostics_output}")
+  if include_sky_overlay:
+    print(f"Saved sky overlay image: {args.sky_output}")
+
+
 def main():
+  """Render synthetic p1 image, optional sky overlay, and diagnostics tables."""
   parser = _build_parser()
   args = parser.parse_args()
 
@@ -204,11 +225,8 @@ def main():
       diagnostics = _append_meta_row(diagnostics, "sky fetch skipped by --no-sky-fetch")
     else:
       diagnostics = _append_meta_row(diagnostics, "sky fetch skipped (no --radec-csv)")
-    args.diagnostics_output.parent.mkdir(parents=True, exist_ok=True)
-    diagnostics.to_csv(args.diagnostics_output, index=False)
-    print(f"Saved synthetic table: {args.output_table}")
-    print(f"Saved synthetic image: {args.synthetic_output}")
-    print(f"Saved diagnostics: {args.diagnostics_output}")
+    _write_diagnostics(diagnostics, args.diagnostics_output)
+    _print_saved_outputs(args)
     return
 
   radec = _load_csv(args.radec_csv, "RA/Dec CSV")
@@ -241,11 +259,8 @@ def main():
       diagnostics,
       "sky overlay skipped (no stars with both RA/Dec and valid R/theta)",
     )
-    args.diagnostics_output.parent.mkdir(parents=True, exist_ok=True)
-    diagnostics.to_csv(args.diagnostics_output, index=False)
-    print(f"Saved synthetic table: {args.output_table}")
-    print(f"Saved synthetic image: {args.synthetic_output}")
-    print(f"Saved diagnostics: {args.diagnostics_output}")
+    _write_diagnostics(diagnostics, args.diagnostics_output)
+    _print_saved_outputs(args)
     return
 
   center, width, height = compute_cutout_frame(
@@ -279,11 +294,8 @@ def main():
     except Exception as second_error:
       fetch_status = f"failed sky fetch: {second_error}"
       diagnostics = _append_meta_row(diagnostics, fetch_status)
-      args.diagnostics_output.parent.mkdir(parents=True, exist_ok=True)
-      diagnostics.to_csv(args.diagnostics_output, index=False)
-      print(f"Saved synthetic table: {args.output_table}")
-      print(f"Saved synthetic image: {args.synthetic_output}")
-      print(f"Saved diagnostics: {args.diagnostics_output}")
+      _write_diagnostics(diagnostics, args.diagnostics_output)
+      _print_saved_outputs(args)
       return
 
   vectors_drawn = save_sky_overlay_with_vectors(
@@ -315,13 +327,8 @@ def main():
     f"sky fetch status: {fetch_status}; survey: {used_survey}; vectors drawn: {vectors_drawn}",
   )
 
-  args.diagnostics_output.parent.mkdir(parents=True, exist_ok=True)
-  diagnostics.to_csv(args.diagnostics_output, index=False)
-
-  print(f"Saved synthetic table: {args.output_table}")
-  print(f"Saved synthetic image: {args.synthetic_output}")
-  print(f"Saved diagnostics: {args.diagnostics_output}")
-  print(f"Saved sky overlay image: {args.sky_output}")
+  _write_diagnostics(diagnostics, args.diagnostics_output)
+  _print_saved_outputs(args, include_sky_overlay=True)
 
 
 if __name__ == "__main__":

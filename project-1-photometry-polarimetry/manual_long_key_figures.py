@@ -13,6 +13,7 @@ OUT_DIR = Path("visualizations/manual_long_extras")
 
 
 def quality_summary_plot(diag: pd.DataFrame):
+  """Plot combined null significance and reduced chi-square by star ID."""
   table = diag.copy().sort_values("star_id")
   table["null_combined_sigma"] = np.sqrt(
     table["null_q_sigma"].astype(float) ** 2 + table["null_u_sigma"].astype(float) ** 2
@@ -54,6 +55,7 @@ def quality_summary_plot(diag: pd.DataFrame):
 
 
 def residuals_plot(common: pd.DataFrame, fit: pd.DataFrame):
+  """Plot normalized fit residuals by star/angle and their pooled histogram."""
   fit_lookup = {int(r["star_id"]): r for _, r in fit.iterrows()}
   rows = []
   for sid, g in common.groupby("star_id"):
@@ -71,7 +73,7 @@ def residuals_plot(common: pd.DataFrame, fit: pd.DataFrame):
       float(fr["C"]),
     )
     nres = (obs - pred) / sig
-    for a, r in zip(alpha, nres):
+    for a, r in zip(alpha, nres, strict=True):
       rows.append({"star_id": sid, "theta_deg": float(a), "nres": float(r)})
 
   nrt = pd.DataFrame(rows)
@@ -105,6 +107,7 @@ def residuals_plot(common: pd.DataFrame, fit: pd.DataFrame):
 
 
 def manual_vs_auto_plot(manual_fit: pd.DataFrame, auto_fit: pd.DataFrame):
+  """Compare manual-long and auto-long P/theta fits per star (P in %)."""
   m = manual_fit[["star_id", "P", "theta_deg"]].rename(
     columns={"P": "P_manual", "theta_deg": "theta_manual"}
   )
@@ -147,6 +150,7 @@ def manual_vs_auto_plot(manual_fit: pd.DataFrame, auto_fit: pd.DataFrame):
 
 
 def main():
+  """Load saved manual-long/auto-long tables and write diagnostic figures."""
   OUT_DIR.mkdir(parents=True, exist_ok=True)
 
   diag = pd.read_csv("tables/modes/manual_long/polarization_star_diagnostics.csv")
