@@ -66,7 +66,7 @@ I followed a structured pipeline to extract galaxy redshifts from spectroscopic 
 
 The analysis reveals two distinct behaviors in the dataset.
 
-First, a subset of galaxies produces tightly clustered $H_0$ values in the range $\sim 65$–$68$ km/s/Mpc. These objects show:
+First, a subset of galaxies produces tightly clustered $H_0$ values in the range $\sim 63$–$68$ km/s/Mpc. These objects show:
 - multiple matched spectral lines,
 - small wavelength residuals,
 - consistent redshift solutions.

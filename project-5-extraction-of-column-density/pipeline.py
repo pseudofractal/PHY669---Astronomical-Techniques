@@ -100,6 +100,7 @@ FIT_MAX_TEMPERATURE_K = 70.0
 FIT_MAX_FUNCTION_EVALUATIONS = 10000
 MIN_VALID_FLUX_JYSR = 1e-10
 MIN_FIT_BANDS = 3
+COVARIANCE_NEGATIVE_EIGEN_TOLERANCE = 1e-9
 
 NOISE_FLOOR_PERCENTILE = 40.0
 MIN_NOISE_FLOOR_PIXELS = 10
@@ -160,7 +161,8 @@ class FitResult:
 
   @property
   def accepted(self) -> bool:
-    return self.status in {FIT_STATUS_SUCCESS, FIT_STATUS_BAD_COVARIANCE}
+    """Whether this fit is accepted into the science map."""
+    return self.status == FIT_STATUS_SUCCESS
 
   @property
   def column_density_cm2(self) -> float | None:
@@ -476,7 +478,8 @@ def solve_fit(
   """Fit the modified blackbody to valid fluxes.
 
   Returns ``(popt, pcov)`` for parameters (column density in m^-2, temperature
-  in K), or None if the optimizer fails.
+  in K), or None if the optimizer fails. The caller validates ``pcov`` before
+  accepting the fit.
   """
   try:
     popt, pcov = curve_fit(
@@ -534,6 +537,22 @@ def estimate_parameter_uncertainties(
   )
 
 
+def _has_valid_covariance(pcov: np.ndarray) -> bool:
+  """Return True if the 2x2 covariance matrix is finite and not clearly invalid.
+
+  Positive diagonal entries are required. Near-degenerate fits can show tiny
+  negative eigenvalues from floating-point rounding, so only clearly indefinite
+  matrices beyond a small relative tolerance are rejected.
+  """
+  if pcov.shape != (2, 2) or not np.all(np.isfinite(pcov)):
+    return False
+  if np.any(np.diag(pcov) <= 0.0):
+    return False
+  scale = float(np.max(np.abs(pcov)))
+  min_eigenvalue = float(np.linalg.eigvalsh(pcov).min())
+  return min_eigenvalue >= -COVARIANCE_NEGATIVE_EIGEN_TOLERANCE * scale
+
+
 def _not_fitted_result(
   status: int,
   valid: np.ndarray,
@@ -575,7 +594,9 @@ def fit_pixel(
   ``noise_floor_by_band`` maps micron wavelength to noise floor in Jy/sr, and
   ``min_500_intensity`` is the 500 micron cutoff in Jy/sr. When
   ``enforce_threshold`` is True, fluxes below the 500 micron cutoff return
-  FIT_STATUS_LOW_SIGNAL without fitting.
+  FIT_STATUS_LOW_SIGNAL without fitting. A fit with non-finite, non-positive
+  diagonal, or clearly indefinite covariance returns
+  FIT_STATUS_BAD_COVARIANCE and is not accepted.
   """
   valid = np.isfinite(values) & (values > MIN_VALID_FLUX_JYSR)
   threshold_passed = bool(np.isfinite(values[-1]) and values[-1] >= min_500_intensity)
@@ -610,6 +631,14 @@ def fit_pixel(
     )
 
   popt, pcov = solved
+  if not _has_valid_covariance(pcov):
+    return _not_fitted_result(
+      FIT_STATUS_BAD_COVARIANCE,
+      valid,
+      threshold_passed=threshold_passed,
+      values=values,
+      sigma=sigma,
+    )
   col_fit, temp_fit = [float(x) for x in popt]
   model_fluxes = np.full_like(values, np.nan, dtype=np.float64)
   model_fluxes[valid] = modified_blackbody(wavelengths[valid], col_fit, temp_fit)

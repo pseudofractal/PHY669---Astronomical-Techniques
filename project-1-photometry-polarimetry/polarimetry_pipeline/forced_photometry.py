@@ -73,19 +73,30 @@ def estimate_plate_translation(reference_image, target_image, upsample_factor):
   }
 
 
+def _registration_image(plate_products):
+  """Return the image used to register a plate across waveplate angles."""
+  image = plate_products.get("long_stacked")
+  if image is None:
+    image = plate_products.get("short_image")
+  if image is None:
+    raise ValueError("No image available for plate registration")
+  return image
+
+
 def build_plate_translation_table(
   stacked_products, reference_plate_name, upsample_factor
 ):
   """Build per-plate registration shifts relative to the reference plate.
 
   The reference plate has zero shift; other plates use phase correlation
-  against the reference stacked image. Rows are sorted by theta_deg.
+  against the reference stacked image (or short image when no long stack
+  exists). Rows are sorted by theta_deg.
   """
-  reference_image = stacked_products[reference_plate_name]["long_stacked"]
+  reference_image = _registration_image(stacked_products[reference_plate_name])
   rows = []
 
   for plate_name, plate_products in stacked_products.items():
-    target_image = plate_products["long_stacked"]
+    target_image = _registration_image(plate_products)
 
     if plate_name == reference_plate_name:
       translation = {

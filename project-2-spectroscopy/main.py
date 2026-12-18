@@ -113,8 +113,8 @@ def load_fits_file(directory_path: Path = DATA_DIR) -> list[Spectrum]:
   """Load FITS spectra from a directory in sorted filename order.
 
   Extracts pixels with positive inverse variance, converts log10 wavelengths
-  to Angstrom, subtracts sky from flux, and keeps positive-flux pixels. Saves
-  an initial observed/model spectrum figure for each input file.
+  to Angstrom, subtracts sky from flux and model, and keeps positive-flux
+  pixels. Saves an initial observed/model spectrum figure for each input file.
 
   Args:
     directory_path: Directory containing input FITS spectra.
@@ -137,6 +137,7 @@ def load_fits_file(directory_path: Path = DATA_DIR) -> list[Spectrum]:
       sky = data["sky"][valid_ivar_mask]
 
       flux -= sky
+      model -= sky
       positive_flux_mask = flux > 0
       wavelength_angstrom = wavelength_angstrom[positive_flux_mask]
       flux = flux[positive_flux_mask]
@@ -233,7 +234,7 @@ def line_filter(
   Computes per-pixel SNR from flux and uncertainty, groups contiguous pixels
   above ``snr_threshold`` into segments, and retains segments at least
   ``min_width`` pixels wide whose peak SNR reaches ``peak_snr_threshold`` and
-  whose maximum-flux pixel is not at a segment endpoint. Modifies
+  whose maximum-flux plateau includes at least one interior pixel. Modifies
   ``spectrum.flux`` in place and saves a before/after figure.
 
   Args:
@@ -266,8 +267,13 @@ def line_filter(
       if np.max(segment_snr) < peak_snr_threshold:
         continue
 
-      peak_local_index = int(np.argmax(spectrum.flux[segment]))
-      if peak_local_index == 0 or peak_local_index == segment.size - 1:
+      segment_flux = spectrum.flux[segment]
+      peak_flux = np.max(segment_flux)
+      peak_positions = np.flatnonzero(segment_flux == peak_flux)
+      has_interior_peak = any(
+        0 < int(position) < segment.size - 1 for position in peak_positions
+      )
+      if not has_interior_peak:
         continue
 
       keep_segment_mask[segment] = True
@@ -362,9 +368,10 @@ def vote_redshifts(
   """Group candidate redshifts into bins and select best-supported groups.
 
   Candidates are assigned to bins of width ``bin_width`` in redshift, adjacent
-  occupied bins are merged, and groups are filtered by minimum numbers of
-  unique observed peaks and unique spectral lines. Groups are ranked by
-  unique peaks, unique lines, and total candidate count.
+  occupied bins are merged without duplicating candidates, and groups are
+  filtered by minimum numbers of unique observed peaks and unique spectral
+  lines. Groups are ranked by unique peaks, unique lines, and total candidate
+  count.
 
   Args:
     candidates: Redshift candidates from observed peak/line pairings.
@@ -388,18 +395,17 @@ def vote_redshifts(
   merged_bins: list[list[RedshiftCandidate]] = []
   used_bins: set[int] = set()
 
-  sorted_indices = sorted(bins.keys())
-  for index in sorted_indices:
+  for index in sorted(bins):
     if index in used_bins:
       continue
 
-    current = []
+    current_group: list[RedshiftCandidate] = []
     for neighbor in (index - 1, index, index + 1):
-      if neighbor in bins:
-        current.extend(bins[neighbor])
+      if neighbor in bins and neighbor not in used_bins:
+        current_group.extend(bins[neighbor])
         used_bins.add(neighbor)
 
-    merged_bins.append(current)
+    merged_bins.append(current_group)
 
   scored_bins: list[tuple[int, int, int, float, list[RedshiftCandidate]]] = []
 
@@ -613,7 +619,8 @@ def calculate_h0(
     in km/s/Mpc).
 
   Raises:
-    ValueError: If input sequence lengths do not match.
+    ValueError: If input sequence lengths do not match, inputs are non-finite
+      or unphysical, or no measurements remain after outlier rejection.
   """
   distances_mpc = np.asarray(distances, dtype=float)
   redshifts_array = np.asarray(redshifts, dtype=float)
@@ -623,6 +630,13 @@ def calculate_h0(
 
   if names is not None and len(names) != distances_mpc.size:
     raise ValueError("names must have the same length as distances")
+
+  if not np.all(np.isfinite(distances_mpc)) or np.any(distances_mpc <= 0.0):
+    raise ValueError("distances must be finite and positive")
+  if not np.all(np.isfinite(redshifts_array)) or np.any(redshifts_array < 0.0):
+    raise ValueError("redshifts must be finite and non-negative")
+  if distances_mpc.size == 0:
+    raise ValueError("At least one galaxy measurement is required")
 
   velocities_km_s = SPEED_OF_LIGHT_KM_S * redshifts_array
   h0_values_km_s_mpc = velocities_km_s / distances_mpc
@@ -634,6 +648,8 @@ def calculate_h0(
 
   inlier_distances_mpc = distances_mpc[inlier_mask]
   inlier_velocities_km_s = velocities_km_s[inlier_mask]
+  if inlier_distances_mpc.size == 0:
+    raise ValueError("No inliers remain after H0 outlier rejection")
 
   fitted_h0_km_s_mpc = np.sum(inlier_distances_mpc * inlier_velocities_km_s) / np.sum(
     inlier_distances_mpc**2
@@ -653,7 +669,9 @@ def calculate_h0(
     s=100,
   )
 
-  fit_distances_mpc = np.linspace(0, distances_mpc.max(), HUBBLE_FIT_CURVE_SAMPLES)
+  fit_distances_mpc = np.linspace(
+    0.0, inlier_distances_mpc.max(), HUBBLE_FIT_CURVE_SAMPLES
+  )
   fit_velocities_km_s = fitted_h0_km_s_mpc * fit_distances_mpc
   plt.plot(
     fit_distances_mpc,
@@ -741,10 +759,11 @@ def main() -> None:
   spectra = load_fits_file(DATA_DIR)
   distances_mpc = resolve_galaxy_distances_mpc(spectra)
 
-  final_redshifts = []
-  names = []
+  measured_distances_mpc: list[float] = []
+  measured_redshifts: list[float] = []
+  measured_names: list[str] = []
 
-  for spectrum in spectra:
+  for spectrum, distance_mpc in zip(spectra, distances_mpc, strict=True):
     baseline_correction(spectrum)
     line_filter(spectrum)
 
@@ -758,20 +777,26 @@ def main() -> None:
     )
 
     print(f"\n{spectrum.name}")
-    if redshift is not None:
-      print(f"Best z = {redshift:.4f}")
-    else:
-      print("No redshift found.")
+    if redshift is None:
+      print("No redshift found; excluded from H0 calculation.")
+      continue
+    print(f"Best z = {redshift:.4f}")
 
-    final_redshifts.append(0.0 if redshift is None else redshift)
-    names.append(spectrum.name)
+    measured_distances_mpc.append(distance_mpc)
+    measured_redshifts.append(redshift)
+    measured_names.append(spectrum.name)
+
+  if not measured_names:
+    raise RuntimeError("No valid redshifts were found for any spectrum")
 
   h0_values, inlier_mask, fitted_h0 = calculate_h0(
-    distances_mpc, final_redshifts, names
+    measured_distances_mpc, measured_redshifts, measured_names
   )
 
   print("\nCalculated H0 values:")
-  for name, h0_value, is_inlier in zip(names, h0_values, inlier_mask, strict=True):
+  for name, h0_value, is_inlier in zip(
+    measured_names, h0_values, inlier_mask, strict=True
+  ):
     status = "USED" if is_inlier else "REJECTED"
     print(f"{name}: {h0_value:.2f} km/s/Mpc [{status}]")
 

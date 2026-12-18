@@ -581,17 +581,23 @@ def build_hyades_ridge(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_hyades_reference(df: pd.DataFrame) -> pd.DataFrame:
-  """Flag single-star Hyades members after iterative polynomial CMD clipping."""
+  """Flag single-star Hyades members after iterative polynomial CMD clipping.
+
+  Always returns a ``single_star_reference`` boolean column. When too few stars
+  fall inside the CMD window to fit a polynomial, no star is flagged.
+  """
+  out = df.copy()
+  out["single_star_reference"] = False
   work = (
-    df.loc[
-      df["bp_rp_0"].between(HYADES_COLOR_MIN, HYADES_COLOR_MAX)
-      & df["M_G"].between(HYADES_MG_MIN, HYADES_MG_MAX)
+    out.loc[
+      out["bp_rp_0"].between(HYADES_COLOR_MIN, HYADES_COLOR_MAX)
+      & out["M_G"].between(HYADES_MG_MIN, HYADES_MG_MAX)
     ]
     .copy()
     .sort_values("bp_rp_0")
   )
   if len(work) < HYADES_MIN_CLEAN_STARS:
-    return df.copy()
+    return out
 
   # Following the spirit of published Hyades single-star sequence work,
   # iteratively clip broad photometric outliers and likely binaries around
@@ -606,7 +612,6 @@ def clean_hyades_reference(df: pd.DataFrame) -> pd.DataFrame:
     work = work.loc[keep].copy()
 
   single_ids = set(work["source_id"].astype(int).tolist())
-  out = df.copy()
   out["single_star_reference"] = out["source_id"].isin(single_ids)
   return (
     out.loc[out["single_star_reference"]]
@@ -1056,8 +1061,14 @@ def compute_cepheid_distance(df: pd.DataFrame, meta: dict) -> CepheidResult:
 
   Gaia magnitudes and Wesenheit quantities are in mag, period is in days,
   parallax and proper motions are in mas and mas/yr, and distances are in pc.
+  Raises ValueError if U Sgr is missing from ``df``.
   """
-  row = df.loc[df["source_id"] == U_SGR_SOURCE_ID].iloc[0]
+  u_sgr_rows = df.loc[df["source_id"] == U_SGR_SOURCE_ID]
+  if u_sgr_rows.empty:
+    raise ValueError(
+      f"{U_SGR_NAME} (source_id={U_SGR_SOURCE_ID}) is missing from the sample"
+    )
+  row = u_sgr_rows.iloc[0]
   logp = math.log10(U_SGR_PERIOD_DAYS)
   observed_wg = float(row["phot_g_mean_mag"] - PW_LAMBDA * row["bp_rp"])
   color_err = float(np.sqrt(row["e_BPmag"] ** 2 + row["e_RPmag"] ** 2))
@@ -1430,27 +1441,33 @@ def plot_inner_outer_cmd(df: pd.DataFrame, radius_deg: float) -> None:
 
 
 def plot_bj_vs_inverse_parallax(df: pd.DataFrame) -> None:
-  """Compare inverse-parallax and Bailer-Jones photogeometric distances."""
-  strict = df[df["strict_member"]].copy()
-  strict = strict.dropna(
-    subset=[
-      "r_med_photogeo",
-      "r_lo_photogeo",
-      "r_hi_photogeo",
-      "parallax",
-      "parallax_error",
-    ]
-  )
+  """Compare inverse-parallax and Bailer-Jones distances [pc].
+
+  Uses photogeometric Bailer-Jones distances when available and otherwise
+  falls back to geometric distances, matching the distance summary.
+  """
+  strict_members = df[df["strict_member"]]
+  bj_column = "r_med_photogeo"
+  bj_label = "photogeometric"
+  if strict_members[bj_column].notna().sum() == 0:
+    bj_column = "r_med_geo"
+    bj_label = "geometric"
+  strict = strict_members.dropna(
+    subset=[bj_column, "parallax", "parallax_error"]
+  ).copy()
+  if len(strict) == 0:
+    return
   strict["inv_parallax_pc"] = 1000.0 / strict["parallax"]
+  bj_distances = strict[bj_column]
   fig, ax = plt.subplots(figsize=(6.5, 6))
-  ax.scatter(strict["inv_parallax_pc"], strict["r_med_photogeo"], s=12, alpha=0.5)
+  ax.scatter(strict["inv_parallax_pc"], bj_distances, s=12, alpha=0.5)
   lims = [
-    min(strict["inv_parallax_pc"].min(), strict["r_med_photogeo"].min()),
-    max(strict["inv_parallax_pc"].max(), strict["r_med_photogeo"].max()),
+    min(strict["inv_parallax_pc"].min(), bj_distances.min()),
+    max(strict["inv_parallax_pc"].max(), bj_distances.max()),
   ]
   ax.plot(lims, lims, ls="--", color="black")
   ax.set_xlabel("Inverse-parallax distance [pc]")
-  ax.set_ylabel("Bailer-Jones photogeometric distance [pc]")
+  ax.set_ylabel(f"Bailer-Jones {bj_label} distance [pc]")
   ax.set_title("Member-star distance consistency")
   fig.tight_layout()
   fig.savefig(FIG_DIR / "08_bj_vs_inverse_parallax.png", dpi=180)

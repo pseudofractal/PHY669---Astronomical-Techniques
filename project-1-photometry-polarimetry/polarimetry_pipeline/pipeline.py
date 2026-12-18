@@ -99,6 +99,7 @@ def run_pipeline(
   stacked_products = stack_long_exposures(
     calibrated_frames,
     alignment_config,
+    exposure_mode=exposure_mode,
   )
 
   plate_source_products = {}

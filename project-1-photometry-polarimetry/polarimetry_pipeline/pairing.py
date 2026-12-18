@@ -345,7 +345,9 @@ def add_r_and_sigma_r(pair_table):
   """Add beam fluxes, R_alpha and propagated sigma_R_alpha columns.
 
   Beam variances use a Poisson-like model `sigma^2 = I + 2 * I_B`, where
-  `I_B_E`/`I_B_O` are background counts inside each aperture.
+  `I_B_E`/`I_B_O` are background counts inside each aperture. `valid_R` is
+  True only when both beam fluxes and their variances are positive, matching
+  the manual/forced photometry path; invalid rows get NaN R_alpha and errors.
   """
   result = pair_table.copy()
 
@@ -365,17 +367,23 @@ def add_r_and_sigma_r(pair_table):
   result["I_O"] = result["O_flux"]
   result["I_B"] = 0.5 * (result["I_B_E"] + result["I_B_O"])
   result["I_sum"] = result["I_E"] + result["I_O"]
-  result["valid_R"] = result["I_sum"] > 0
+
+  sigma_E_sq = result["I_E"] + 2.0 * result["I_B_E"]
+  sigma_O_sq = result["I_O"] + 2.0 * result["I_B_O"]
+  result["valid_R"] = (
+    (result["I_E"] > 0)
+    & (result["I_O"] > 0)
+    & (result["I_sum"] > 0)
+    & (sigma_E_sq > 0)
+    & (sigma_O_sq > 0)
+  )
 
   safe_sum = result["I_sum"].where(result["valid_R"], np.nan)
 
   result["R_alpha"] = (result["I_E"] - result["I_O"]) / safe_sum
 
-  sigma_E_sq = result["I_E"] + 2.0 * result["I_B_E"]
-  sigma_O_sq = result["I_O"] + 2.0 * result["I_B_O"]
-
-  sigma_E_sq = sigma_E_sq.where(sigma_E_sq > 0, np.nan)
-  sigma_O_sq = sigma_O_sq.where(sigma_O_sq > 0, np.nan)
+  sigma_E_sq = sigma_E_sq.where(result["valid_R"], np.nan)
+  sigma_O_sq = sigma_O_sq.where(result["valid_R"], np.nan)
 
   result["sigma_E"] = np.sqrt(sigma_E_sq)
   result["sigma_O"] = np.sqrt(sigma_O_sq)

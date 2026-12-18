@@ -581,18 +581,25 @@ def parse_region_file(
 ) -> list[ApertureDefinition]:
   """Parse aperture definitions for ``required_ids`` from a DS9 region file.
 
-  Coordinates are interpreted as ICRS right ascension (hourangle) and
-  declination (degrees); radii are in arcseconds. Definitions are returned in
-  the order of ``required_ids`` and missing entries raise an error.
+  Coordinates are interpreted in the frame declared by the DS9 region
+  keyword (``fk5`` or ``icrs``; defaults to ICRS) as right ascension
+  (hourangle) and declination (degrees); radii are in arcseconds.
+  Definitions are returned in the order of ``required_ids`` and missing
+  entries raise an error.
   """
   if not region_file.exists():
     raise FileNotFoundError(f"Region file not found: {region_file}")
   source_coordinate_map: dict[str, str] = {}
   aperture_radius_map: dict[str, float] = {}
   annulus_radii_map: dict[str, tuple[float, float]] = {}
+  region_frame = "icrs"
   for raw_line in region_file.read_text().splitlines():
     line_text = raw_line.strip()
     if not line_text or line_text.startswith("#"):
+      continue
+    normalized_line = line_text.lower()
+    if normalized_line in {"fk5", "icrs"}:
+      region_frame = normalized_line
       continue
     parsed_line = parse_region_line(line_text)
     if parsed_line is None:
@@ -617,7 +624,7 @@ def parse_region_file(
     source_coordinate = SkyCoord(
       coordinate_parts[0],
       coordinate_parts[1],
-      frame="icrs",
+      frame=region_frame,
       unit=(u.hourangle, u.deg),
     )
     annulus_inner_arcsec, annulus_outer_arcsec = annulus_radii_map[required_id]
@@ -872,8 +879,8 @@ def build_reference_star_stability_rows(
 
   Returns one row per night and reference source with point count and
   instrumental magnitude statistics (magnitudes), plus mean magnitude error
-  (magnitudes). Rows with non-finite instrumental magnitudes are excluded from
-  the magnitude statistics.
+  (magnitudes) over finite errors among rows with finite magnitudes. Rows with
+  non-finite instrumental magnitudes are excluded from all statistics.
   """
   grouped_rows = group_photometry_rows_by_date_and_source(photometry_rows)
   stability_rows: list[dict[str, Any]] = []
@@ -891,7 +898,7 @@ def build_reference_star_stability_rows(
         continue
       valid_magnitudes = instrumental_magnitudes[finite_magnitude_mask]
       valid_magnitude_errors = instrumental_magnitude_errors[
-        np.isfinite(instrumental_magnitude_errors)
+        finite_magnitude_mask & np.isfinite(instrumental_magnitude_errors)
       ]
       stability_rows.append(
         {

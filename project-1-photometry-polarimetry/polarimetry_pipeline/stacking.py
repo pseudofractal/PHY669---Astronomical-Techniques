@@ -13,6 +13,35 @@ DEFAULT_ALIAS_DX_PX = 30.3
 DEFAULT_ALIAS_DY_PX = 5.6
 DEFAULT_ALIAS_KMAX = 6
 MIN_BEAM_WINDOW_WIDTH_PX = 8
+ALIGNMENT_TABLE_COLUMNS = (
+  "plate",
+  "frame_index",
+  "shift_y",
+  "shift_x",
+  "error",
+  "diffphase",
+  "shift_full_y",
+  "shift_full_x",
+  "shift_left_y",
+  "shift_left_x",
+  "shift_right_y",
+  "shift_right_x",
+  "shift_full_unwrapped_y",
+  "shift_full_unwrapped_x",
+  "shift_left_unwrapped_y",
+  "shift_left_unwrapped_x",
+  "shift_right_unwrapped_y",
+  "shift_right_unwrapped_x",
+  "shift_full_alias_k",
+  "shift_left_alias_k",
+  "shift_right_alias_k",
+  "shift_expected_y",
+  "shift_expected_x",
+  "shift_consensus_y",
+  "shift_consensus_x",
+  "shift_gain",
+  "n_shift_candidates",
+)
 
 
 def _compute_phase_shift(reference_image, moving_image, upsample_factor):
@@ -259,15 +288,23 @@ def align_image_to_reference(
   }
 
 
-def stack_long_exposures(calibrated_frames, alignment_config_or_upsample):
+def stack_long_exposures(
+  calibrated_frames, alignment_config_or_upsample, exposure_mode="long"
+):
   """Register and sum long exposures per plate.
 
   The first long frame of each plate is the reference. Each subsequent frame
   is aligned to it using the previous frame's applied shift as the expected
   shift for alias unwrapping. Returns per-plate dicts with reference image,
   aligned images, summed `long_stacked` image, `short_image` and the
-  alignment table. Raises ValueError if a plate has no long frames.
+  alignment table. In ``short`` mode, plates without long frames fall back to
+  their short image for registration with an empty alignment table. Raises
+  ValueError if a plate has no usable frames for the requested mode.
   """
+  exposure_mode = str(exposure_mode).lower()
+  if exposure_mode not in {"long", "short"}:
+    raise ValueError(f"Unsupported exposure_mode: {exposure_mode}")
+
   settings = _resolve_alignment_settings(alignment_config_or_upsample)
   upsample_factor = settings["upsample_factor"]
   beam_window_fraction = settings["beam_window_fraction"]
@@ -284,6 +321,16 @@ def stack_long_exposures(calibrated_frames, alignment_config_or_upsample):
     long_frames = plate_frames["long"]
 
     if len(long_frames) == 0:
+      short_image = plate_frames.get("short")
+      if exposure_mode == "short" and short_image is not None:
+        stacked_products[plate_name] = {
+          "reference_image": None,
+          "aligned_images": [],
+          "long_stacked": None,
+          "short_image": short_image,
+          "alignment_table": pd.DataFrame(columns=ALIGNMENT_TABLE_COLUMNS),
+        }
+        continue
       raise ValueError(f"No long exposures found for {plate_name}")
 
     reference_image = long_frames[0]
