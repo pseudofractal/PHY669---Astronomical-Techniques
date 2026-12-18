@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PHY 669: Astronomical Techniques</title>
+<style>
+body {
+  background: #1e1e2e;
+  color: #cdd6f4;
+  font-family: Georgia, "Times New Roman", Times, serif;
+  font-size: 18px;
+  line-height: 1.55;
+  max-width: 760px;
+  margin: 2em auto;
+  padding: 0 1em;
+}
+h1, h2, h3 {
+  color: #94e2d5;
+  line-height: 1.2;
+}
+a {
+  color: #94e2d5;
+}
+a:visited {
+  color: #b4befe;
+}
+img {
+  max-width: 100%;
+  height: auto;
+}
+hr {
+  border: 0;
+  border-top: 1px solid #313244;
+}
+pre, code {
+  font-family: "Courier New", Courier, monospace;
+  font-size: 0.9em;
+}
+.caption {
+  color: #a6adc8;
+  font-size: 0.9em;
+}
+</style>
+</head>
+<body>
+
+<h1>PHY 669: Astronomical Techniques</h1>
+
+<p>Projects completed for PHY 669 at IISER Mohali in spring 2026. Each section lists the main result, links to the report and code, and shows a few figures. Reports and code are in the <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques">GitHub repository</a>.</p>
+
+<p>Jump to: <a href="#p1">polarimetry</a> | <a href="#p2">spectroscopy</a> | <a href="#p3">cluster distance</a> | <a href="#p4">differential photometry</a> | <a href="#p5">dust column density</a> | <a href="#environment">environment</a></p>
+
+<hr>
+
+<h2 id="p1">1. Imaging polarimetry of CepA6</h2>
+
+<p>Seven stars in the CepA6 field were measured at four half-wave plate angles: 0, 22.5, 45, and 67.5 degrees. The manual-long analysis builds a master bias, stacks registered long exposures per plate, measures E and O beam fluxes with aperture photometry, and fits R(alpha) = P cos(2 theta - 4 alpha) + C. Stars with large reduced chi-square or inconsistent null tests are flagged poor.</p>
+
+<p>Seven stars have four-angle measurements. Five are flagged good, with polarization fractions from 1.1% to 2.9% and reduced chi-square between 0.05 and 0.55. Stars 1 and 4 have reduced chi-square above 8000 and serve as systematic diagnostics. Star 5 is flagged good, but its P = 1.99% and sigma_P = 2.89% make it consistent with zero polarization.</p>
+
+<p><a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-1-photometry-polarimetry/report.pdf">Report (PDF)</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-1-photometry-polarimetry/reports/report.typ">Typst source</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-1-photometry-polarimetry/main.py">Code</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-1-photometry-polarimetry/tables/modes/manual_long/polarization_final_allstars_flagged_with_xy.csv">Manual-long table</a></p>
+
+<img src="assets/figures/p1_sky_vectors.webp" alt="DSS2 Red sky cutout around CepA6 with polarization vectors for stars 1 to 7">
+<p class="caption">DSS2 Red sky cutout around CepA6 with polarization vectors for stars 1 to 7. Vector angle follows polarization angle and length scales with polarization fraction. Stars 1 and 4 are flagged poor and kept as diagnostics.</p>
+
+<img src="assets/figures/p1_star2_fit.webp" alt="Measured R(alpha) and fitted sinusoidal model for star 2">
+<p class="caption">Measured R(alpha) at four half-wave plate angles with the fitted sinusoidal model for star 2. The star is flagged good with P = 1.13% and reduced chi-square 0.05.</p>
+
+<img src="assets/figures/p1_quality_diagnostics.webp" alt="Null-test significance and reduced chi-square for the seven manual-long stars">
+<p class="caption">Null-test significance and reduced chi-square for the seven manual-long stars. Five stars fall in the good regime; stars 1 and 4 have reduced chi-square above 8000.</p>
+
+<hr>
+
+<h2 id="p2">2. Galaxy spectroscopy and the Hubble constant</h2>
+
+<p>Seven galaxy spectra were reduced with sky subtraction, a two-step polynomial continuum fit, and SNR-based peak detection. Candidate redshifts from 11 rest-frame emission lines are binned and rescored with a one-to-one forward match between predicted and observed lines. The Hubble constant is the slope of v = H0 d through the origin for galaxies within 0.8 to 1.2 times the median.</p>
+
+<p>Five of seven galaxies survive the outlier cut. Their H0 values range from 63.0 to 67.6 km/s/Mpc and the origin fit gives 67.59 km/s/Mpc, quoted as H0 approx 67.6 km/s/Mpc. The two rejected galaxies have z = 0.8567 and z = 0.9148, where v = c z is no longer valid.</p>
+
+<p><a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-2-spectroscopy/report.pdf">Report (PDF)</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-2-spectroscopy/report.typ">Typst source</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-2-spectroscopy/main.py">Code</a></p>
+
+<img src="assets/figures/p2_h0_fit.webp" alt="Hubble diagram with velocity against distance and a fit through the origin">
+<p class="caption">Recession velocity against distance for seven galaxies. Blue points enter the fit through the origin and red crosses are rejected outliers. The fitted slope is H0 = 67.59 km/s/Mpc.</p>
+
+<img src="assets/figures/p2_h0_values.webp" alt="Individual H0 estimates for seven galaxies with a median line">
+<p class="caption">Hubble constant estimates from v = c z divided by the supplied distance for each galaxy. The dashed line marks the median used for the outlier cut.</p>
+
+<img src="assets/figures/p2_spectrum_fit.webp" alt="Original and baseline-corrected spectrum of galaxy spec-1818-54539-0147">
+<p class="caption">Sky-subtracted spectrum of spec-1818-54539-0147 before and after the two-step polynomial continuum fit. This spectrum gives z = 1.5008 and H0 = 67.59 km/s/Mpc.</p>
+
+<hr>
+
+<h2 id="p3">3. Distance ladder for IC 4725 (M25)</h2>
+
+<p>Gaia DR3 astrometry and photometry for 45,187 stars in a 0.5 degree field around IC 4725 (M25) were filtered to 436 strict members. Five distance estimates were compared: weighted-mean parallax with a 0.015 mas systematic floor, median Bailer-Jones photogeometric distance, a PARSEC isochrone fit, an empirical Hyades color-magnitude sequence, and the Period-Wesenheit relation for U Sgr.</p>
+
+<p>Four methods agree between 646.9 and 691.8 pc: Gaia parallax 662.8 +/- 6.6 pc, Bailer-Jones 646.9 pc, PARSEC isochrone 691.8 pc, and U Sgr 658.4 pc. The Hyades empirical CMD gives a larger 779.8 pc and is treated as a provisional cross-check.</p>
+
+<p><a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-3-distances-to-clusters/report.pdf">Report (PDF)</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-3-distances-to-clusters/report.typ">Typst source</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-3-distances-to-clusters/analysis/ic4725_m25_distance_analysis.py">Code</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-3-distances-to-clusters/data/ic4725_summary.json">Summary JSON</a></p>
+
+<img src="assets/figures/p3_proper_motion.webp" alt="Proper motions of the M25 field with members, cluster centroid, selection ellipses, and U Sgr">
+<p class="caption">Proper motions of the M25 field with the selected astrometric members, cluster centroid, selection ellipses, and U Sgr marked.</p>
+
+<img src="assets/figures/p3_cmd_fit.webp" alt="Gaia color-magnitude diagram of M25 members with the best-fit PARSEC isochrone">
+<p class="caption">Gaia color-magnitude diagram of M25 members with the best-fit PARSEC isochrone at distance modulus 9.20 and A_V = 1.55 mag. The fit gives a distance of 691.8 pc.</p>
+
+<img src="assets/figures/p3_distance_comparison.webp" alt="Five M25 distance estimates with uncertainty bars">
+<p class="caption">Distance estimates with uncertainty bars. Gaia parallax, Bailer-Jones photogeometric, PARSEC isochrone, and U Sgr Period-Wesenheit distances fall between 646.9 and 691.8 pc; the Hyades-anchored CMD fit gives 779.8 pc.</p>
+
+<img src="assets/figures/p3_hyades_cmd.webp" alt="M25 main sequence compared with the shifted Hyades single-star ridge">
+<p class="caption">M25 main sequence compared with the shifted Hyades single-star ridge. The empirical comparison yields distance modulus 9.46, A_V = 1.46 mag, and 779.8 pc.</p>
+
+<hr>
+
+<h2 id="p4">4. Differential photometry of BL Lacertae</h2>
+
+<p>Two nights of R-band images of BL Lacertae (20200824 and 20200825) were calibrated with master bias, dark, and flat frames. Circular aperture photometry with a local background annulus measured the target and three reference stars, and the differential magnitude is the target instrumental magnitude minus the mean reference instrumental magnitude.</p>
+
+<p>Both nights show intra-night variability. 20200824 has 16 points over 1.83 hours with a 0.0428 mag peak-to-peak span; 20200825 has 17 points over 1.75 hours with a 0.0911 mag span. Mean point uncertainties are 0.0020 and 0.0026 mag. Both nights use the 20200819 flat as a fallback, and the coverage is too short to constrain periodicity.</p>
+
+<p><a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-4-differential-photometry/report.pdf">Report (PDF)</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-4-differential-photometry/report.typ">Typst source</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-4-differential-photometry/main.py">Code</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-4-differential-photometry/outputs/tables/differential_light_curve.csv">Light-curve table</a></p>
+
+<img src="assets/figures/p4_light_curves.webp" alt="Combined differential light curves of BL Lacertae for 20200824 and 20200825">
+<p class="caption">Differential light curves for 20200824 and 20200825 on the MJD axis. The two nights have spans of 0.0428 and 0.0911 mag over 1.83 and 1.75 hours.</p>
+
+<img src="assets/figures/p4_reference_stability.webp" alt="Instrumental magnitudes of three reference stars on each night">
+<p class="caption">Instrumental magnitudes of the three reference stars on each night. The shared motion shows common-mode transparency and throughput changes that the ensemble differential measurement removes.</p>
+
+<img src="assets/figures/p4_target_ensemble.webp" alt="Target and ensemble reference instrumental magnitudes on each night">
+<p class="caption">Target instrumental magnitude and ensemble reference magnitude on each night. Both move together with observing conditions while the differential curve isolates the target deviation.</p>
+
+<img src="assets/figures/p4_calibrated_preview.webp" alt="Calibrated R-band preview of BL Lacertae from 20200825">
+<p class="caption">Calibrated R-band preview of BL Lacertae from 20200825 at 17:07 UTC. Bias, dark, and the 20200819 fallback flat were applied.</p>
+
+<hr>
+
+<h2 id="p5">5. Dust temperature and column density in Sh2-104</h2>
+
+<p>Four Herschel images of Sh2-104 at 160, 250, 350, and 500 micron were converted to Jy/sr, convolved to the 500 micron beam, reprojected, and cropped. Each pixel was fit with a modified blackbody using beta = 1.8 and kappa_0 = 0.01 m^2 kg^-1 at 1000 GHz. Pixels require at least three valid bands and a 500 micron intensity above 3.1 x 10^7 Jy/sr.</p>
+
+<p>The baseline fit accepts 687 pixels. Dust temperatures span 15.08 to 39.39 K with a median of 25.69 K, and column densities span 5.52 x 10^20 to 5.42 x 10^21 cm^-2 with a median of 1.59 x 10^21 cm^-2. Changing the 500 micron threshold from 0.8 to 1.2 times baseline changes the accepted count from 984 to 501.</p>
+
+<p><a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-5-extraction-of-column-density/report.pdf">Report (PDF)</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-5-extraction-of-column-density/report.typ">Typst source</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-5-extraction-of-column-density/pipeline.py">Code</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/project-5-extraction-of-column-density/outputs/qc/run_summary.json">Run summary JSON</a></p>
+
+<img src="assets/figures/p5_maps.webp" alt="Dust temperature and column density maps of Sh2-104">
+<p class="caption">Baseline modified-blackbody maps for the 687 accepted pixels. Dust temperature spans 15.08 to 39.39 K and column density spans 5.52 x 10^20 to 5.42 x 10^21 cm^-2.</p>
+
+<img src="assets/figures/p5_example_fit.webp" alt="Observed fluxes and modified-blackbody fit at pixel (23, 45)">
+<p class="caption">Observed fluxes at 160, 250, 350, and 500 micron with the fitted modified blackbody. The pixel gives T_d = 27.81 K and N(H2) = 1.79 x 10^21 cm^-2.</p>
+
+<img src="assets/figures/p5_threshold_sensitivity.webp" alt="Accepted fit count and median fitted parameters versus 500 micron threshold factor">
+<p class="caption">Accepted fit count and median fitted parameters as the 500 micron threshold varies from 0.8 to 1.2 times its baseline value. The accepted count changes from 984 to 501 while median parameters remain similar.</p>
+
+<img src="assets/figures/p5_fit_coverage.webp" alt="Spatial mask of the 687 pixels accepted at the baseline threshold">
+<p class="caption">Spatial mask of the 687 pixels accepted at the baseline 500 micron threshold, shown in the cropped Sh2-104 WCS.</p>
+
+<hr>
+
+<h2 id="environment">Environment</h2>
+
+<p>All five analyses run on Python 3.13. A Nix flake provides Python, uv, Ruff, and Typst, and <code>uv.lock</code> pins the Python dependencies. Raw and intermediate files that are large or third-party course material stay out of Git; the repository tracks code, reports, figures, summary tables, and the small inputs required to reproduce projects 2, 3, and 5.</p>
+
+<pre>nix develop
+uv sync --locked</pre>
+
+<p><a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques/blob/main/README.md">README</a> | <a href="https://github.com/pseudofractal/PHY669---Astronomical-Techniques">GitHub repository</a></p>
+
+<hr>
+
+<p class="caption">PHY 669, IISER Mohali, Spring 2026.</p>
+
+</body>
+</html>
